@@ -234,7 +234,7 @@ LOBBY → ROUND_ACTIVE → ROUND_ENDED → LOBBY (next round)
 | Backend | Node.js + TypeScript, Express |
 | External API | Spotify Web API (Client Credentials Flow) |
 | State | In-memory only — no database |
-| Hosting | Fly.io (primary); Railway optional |
+| Hosting | Fly.io or Coolify (own VPS); Railway optional |
 
 ### 4.2 Repo Structure
 
@@ -268,7 +268,7 @@ LOBBY → ROUND_ACTIVE → ROUND_ENDED → LOBBY (next round)
 ## Part 5 — Deployment
 
 ### 5.1 Platform
-**Fly.io** — one always-on Machine (in-memory state), WebSockets, Docker deploy. See `docs/DEPLOY_FLY.md`. Railway (`railway.toml`) remains supported as an alternative.
+**Fly.io** — one always-on Machine (in-memory state), WebSockets, Docker deploy. See `docs/DEPLOY_FLY.md`. The same Docker image runs on a private VPS with **Coolify**, see `docs/DEPLOY_COOLIFY.md`. Railway (`railway.toml`) remains supported as an alternative.
 
 ### 5.2 Environment Variables
 

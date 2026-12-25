@@ -49,6 +49,12 @@ cd bots && npm start -- --count 10 --url http://localhost:8080
 
 No scopes or redirect URIs needed — the server uses Client Credentials Flow only.
 
+## Deploy to your own VPS (Coolify)
+
+Coolify builds the `Dockerfile` in the repo root. Expose port `8080` and set `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` and `CLIENT_URL`.
+
+Full steps: [docs/DEPLOY_COOLIFY.md](docs/DEPLOY_COOLIFY.md).
+
 ## Deploy to Fly.io
 
 Production target is **[Fly.io](https://fly.io)** (single machine, WebSockets, ~$3–8/mo shared CPU). The server serves the built client from the same URL.
