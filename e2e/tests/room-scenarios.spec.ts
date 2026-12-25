@@ -632,8 +632,10 @@ test('winning card is revealed before the win screen appears', async ({ page }) 
   await startRound(page);
 
   await page.click('[data-testid="timeline-gap-0"]');
+  // Watches every frame: the reveal lasts only 300ms in TEST_MODE, which expect() polling can miss
+  const reveal = page.waitForSelector('[data-testid="flip-reveal"]', { timeout: 8_000 });
   await page.click('button:has-text("PLATZ BESTÄTIGEN")');
-  await expect(page.locator('[data-testid="flip-reveal"]')).toBeVisible({ timeout: 8_000 });
+  await reveal;
   await expect(page.locator('.win-screen')).toBeVisible({ timeout: 8_000 });
   await expect(page.locator('.win-history-row')).toHaveCount(1);
 });
