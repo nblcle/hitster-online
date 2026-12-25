@@ -16,7 +16,9 @@ interface SpotifyTrack {
   id: string;
   name: string;
   artists: Array<{ id: string; name: string }>;
-  preview_url: string | null;
+  /** Absent for Development Mode apps; playback then falls back to the embed preview. */
+  preview_url?: string | null;
+  /** Absent for Development Mode apps since Spotify's February 2026 API changes. */
   popularity?: number;
   external_urls?: { spotify?: string };
   album: {
@@ -26,8 +28,9 @@ interface SpotifyTrack {
   };
 }
 
-interface PlaylistTracksPage {
-  items: Array<{ track: SpotifyTrack | null }>;
+/** Page of GET /playlists/{id}/items (replaced /playlists/{id}/tracks in February 2026). */
+interface PlaylistItemsPage {
+  items: Array<{ item: SpotifyTrack | null }>;
   next: string | null;
 }
 
@@ -48,6 +51,14 @@ const MIN_PLAYABLE_TRACKS = 6;
 const DEFAULT_MIN_POPULARITY = 70;
 const DEFAULT_MARKET = 'US';
 const MAX_RECOMMENDATIONS = 100;
+/** GET /search rejects anything higher with 400 since February 2026 (was 50). */
+const SEARCH_PAGE_SIZE = 10;
+const MAX_SEARCH_PAGES = 30;
+/** Tracks loaded by default, and the most a high cards-to-win target may ask for. */
+const DEFAULT_PLAYLIST_TRACKS = 200;
+const MAX_PLAYLIST_TRACKS = 1000;
+const DEFAULT_GENRE_TRACKS = 50;
+const MAX_GENRE_TRACKS = 300;
 
 /** Spotify seed_genres values (subset + aliases). See GET /recommendations/available-genre-seeds */
 const SPOTIFY_SEED_GENRES = new Set([
@@ -129,6 +140,18 @@ const GENRE_LABEL_SEEDS: Record<string, string[]> = {
   'christian': ['gospel'],
   'rock': ['rock'],
   '90s pop': ['pop'],
+  // German labels suggested by the client that the word matching below would miss
+  '2010er edm': ['electronic', 'dance'],
+  '2020er hits': ['pop'],
+  'klassik': ['classical'],
+  'oper': ['opera'],
+  'filmmusik': ['ambient', 'classical'],
+  'sommerhits': ['summer'],
+  'partyhymnen': ['party'],
+  'club-hits': ['club'],
+  'lernen': ['study'],
+  'akustik': ['acoustic'],
+  'christliche musik': ['gospel'],
 };
 
 function shuffleArray<T>(arr: T[]): T[] {
@@ -166,7 +189,7 @@ export class SpotifyClient {
     });
 
     if (!res.ok) {
-      throw new Error(`Spotify token request failed: ${res.status} ${res.statusText}`);
+      throw new Error(`Spotify-Anmeldung fehlgeschlagen: ${res.status} ${res.statusText}`);
     }
 
     const data = (await res.json()) as TokenResponse;
@@ -187,7 +210,7 @@ export class SpotifyClient {
   private async apiGet<T>(path: string): Promise<T> {
     const result = await this.tryApiGet<T>(path);
     if (!result.ok) {
-      throw new Error(`Spotify API error ${result.status} for ${path}`);
+      throw new Error(`Spotify-Fehler ${result.status} bei ${path}`);
     }
     return result.data;
   }
@@ -311,7 +334,7 @@ export class SpotifyClient {
       releaseYear,
       // For now: Spotify play page (external_urls.spotify), not preview_url MP3.
       previewUrl: this.trackPlayUrl(track),
-      streamUrl: track.preview_url,
+      streamUrl: track.preview_url ?? null,
       albumArt,
     };
     this.logRetrievedTrack(track, true);
@@ -322,24 +345,26 @@ export class SpotifyClient {
     const match = playlistUrl.match(/playlist\/([A-Za-z0-9]+)/);
     if (match) return match[1];
     if (/^[A-Za-z0-9]+$/.test(playlistUrl)) return playlistUrl;
-    throw new Error(`Cannot extract playlist ID from: ${playlistUrl}`);
+    throw new Error(`Keine Playlist-ID gefunden in: ${playlistUrl}`);
   }
 
   /** Fetch tracks from a Spotify playlist URL or bare playlist ID. */
-  async getPlaylistTracks(playlistUrl: string, limit = 200): Promise<Card[]> {
+  async getPlaylistTracks(playlistUrl: string, limit = DEFAULT_PLAYLIST_TRACKS): Promise<Card[]> {
     const playlistId = this.extractPlaylistId(playlistUrl);
     const raw: SpotifyTrack[] = [];
-    let nextPath: string | null = `/playlists/${playlistId}/tracks?limit=50`;
+    let nextPath: string | null = `/playlists/${playlistId}/items?limit=50`;
 
     while (nextPath && raw.length < limit) {
-      const data: PlaylistTracksPage = await this.apiGet<PlaylistTracksPage>(nextPath);
+      const data: PlaylistItemsPage = await this.apiGet<PlaylistItemsPage>(nextPath);
 
-      for (const item of data.items) {
-        if (!item.track) {
-          console.log('[Spotify] skipped null playlist item');
+      for (const { item: track } of data.items) {
+        // Removed tracks are null or have an empty name and year 0000;
+        // local files and episodes lack an id or album release date
+        if (!track?.id || !track.name || !track.album?.release_date) {
+          console.log('[Spotify] skipped unavailable or non-track playlist item');
           continue;
         }
-        raw.push(item.track);
+        raw.push(track);
       }
 
       nextPath = data.next ?? null;
@@ -415,7 +440,7 @@ export class SpotifyClient {
         );
         return [];
       }
-      throw new Error(`Spotify API error ${result.status} for ${path}`);
+      throw new Error(`Spotify-Fehler ${result.status} bei ${path}`);
     }
 
     const cards = await this.tracksToCards(result.data.tracks ?? []);
@@ -428,6 +453,7 @@ export class SpotifyClient {
 
   /**
    * Fallback when /recommendations is blocked: search genre:SEED, filter by popularity, sort desc.
+   * When Spotify omits popularity, tracks are kept in search relevance order instead.
    */
   async searchPopularGenreTracks(genre: string, limit = 100): Promise<Card[]> {
     const seeds = this.resolveSeedGenres(genre);
@@ -435,21 +461,27 @@ export class SpotifyClient {
     const market = this.spotifyMarket();
     const seen = new Set<string>();
     const ranked: SpotifyTrack[] = [];
+    // Over-fetch only when there is a popularity score to rank by
+    let target = limit;
 
     for (const seed of seeds) {
       const q = encodeURIComponent(`genre:${seed}`);
       let nextPath: string | null =
-        `/search?q=${q}&type=track&limit=50&market=${encodeURIComponent(market)}`;
+        `/search?q=${q}&type=track&limit=${SEARCH_PAGE_SIZE}&market=${encodeURIComponent(market)}`;
 
-      for (let page = 0; page < 6 && nextPath && ranked.length < limit * 3; page++) {
+      for (let page = 0; page < MAX_SEARCH_PAGES && nextPath && ranked.length < target; page++) {
         const data: SearchTracksPage = await this.apiGet<SearchTracksPage>(nextPath);
         const items: SpotifyTrack[] = data.tracks?.items ?? [];
 
         for (const track of items) {
           if (seen.has(track.id)) continue;
           seen.add(track.id);
-          const pop = track.popularity ?? 0;
-          if (pop >= minPop) ranked.push(track);
+          if (track.popularity === undefined) {
+            ranked.push(track);
+            continue;
+          }
+          target = limit * 3;
+          if (track.popularity >= minPop) ranked.push(track);
         }
 
         nextPath = items.length === 0 ? null : (data.tracks?.next ?? null);
@@ -475,18 +507,25 @@ export class SpotifyClient {
    * Unified method used by the game engine to build a deck.
    * Accepts a Spotify playlist URL or a genre keyword.
    * In TEST_MODE returns shuffled mock tracks without hitting the API.
+   * `wanted` raises the number of tracks loaded for rounds with a high card target.
    */
-  async getTracksForLabel(label: string): Promise<Card[]> {
+  async getTracksForLabel(label: string, wanted = 0): Promise<Card[]> {
     if (this.testMode) return shuffleArray(MOCK_TRACKS.map((c) => this.withMockGenres(c)));
 
     const playlistMatch = label.match(/playlist\/([A-Za-z0-9]+)/);
     if (playlistMatch) {
-      const cards = await this.getPlaylistTracks(label);
+      const cards = await this.getPlaylistTracks(
+        label,
+        Math.min(MAX_PLAYLIST_TRACKS, Math.max(DEFAULT_PLAYLIST_TRACKS, wanted)),
+      );
       this.assertMinTracks(cards, label);
       return shuffleArray(cards);
     }
 
-    const cards = await this.getGenreTracksWithFallback(label);
+    const cards = await this.getGenreTracksWithFallback(
+      label,
+      Math.min(MAX_GENRE_TRACKS, Math.max(DEFAULT_GENRE_TRACKS, wanted)),
+    );
     this.assertMinTracks(cards, label);
     return shuffleArray(cards);
   }
@@ -499,7 +538,7 @@ export class SpotifyClient {
   }
 
   /** Recommendations when available; else popularity-ranked genre search; then keyword search. */
-  private async getGenreTracksWithFallback(genre: string, limit = 50): Promise<Card[]> {
+  private async getGenreTracksWithFallback(genre: string, limit = DEFAULT_GENRE_TRACKS): Promise<Card[]> {
     const fromRecs = await this.getRecommendationsForGenre(genre, limit);
     if (fromRecs.length >= 10) return fromRecs;
 
@@ -507,10 +546,15 @@ export class SpotifyClient {
     if (fromSearch.length >= 10) return fromSearch;
 
     const q = encodeURIComponent(genre);
-    const data: SearchTracksPage = await this.apiGet<SearchTracksPage>(
-      `/search?q=${q}&type=track&limit=50`,
-    );
-    const cards = await this.tracksToCards(data.tracks?.items ?? []);
+    const found: SpotifyTrack[] = [];
+    let nextPath: string | null = `/search?q=${q}&type=track&limit=${SEARCH_PAGE_SIZE}`;
+    while (nextPath && found.length < limit) {
+      const data: SearchTracksPage = await this.apiGet<SearchTracksPage>(nextPath);
+      const items: SpotifyTrack[] = data.tracks?.items ?? [];
+      found.push(...items);
+      nextPath = items.length === 0 ? null : (data.tracks?.next ?? null);
+    }
+    const cards = await this.tracksToCards(found.slice(0, limit));
     console.log(`[Spotify] keyword fallback "${genre}": ${cards.length} tracks included`);
     return cards.length > 0 ? cards : fromRecs;
   }
@@ -518,7 +562,7 @@ export class SpotifyClient {
   private assertMinTracks(cards: Card[], label: string): void {
     if (cards.length < MIN_PLAYABLE_TRACKS) {
       throw new Error(
-        `Only ${cards.length} playable tracks found for "${label}" (need at least ${MIN_PLAYABLE_TRACKS}). Try a different playlist or genre.`,
+        `Nur ${cards.length} spielbare Songs für „${label}“ gefunden (mindestens ${MIN_PLAYABLE_TRACKS} nötig). Versuch eine andere Playlist oder ein anderes Genre.`,
       );
     }
   }

@@ -79,7 +79,7 @@ export function PlaylistAutocomplete({
         aria-expanded={showList}
         aria-controls={listId}
         aria-autocomplete="list"
-        placeholder={`e.g. ${DEFAULT_PLAYLIST_LABEL} or Spotify playlist URL`}
+        placeholder={`z. B. ${DEFAULT_PLAYLIST_LABEL} oder Spotify-Playlist-Link`}
         value={value}
         disabled={disabled}
         onChange={e => {

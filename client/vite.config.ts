@@ -10,11 +10,14 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     resolve: {
+      // Prefer TypeScript sources over compiled .js files lying next to them
+      extensions: ['.tsx', '.ts', '.mts', '.mjs', '.js', '.jsx', '.json'],
       alias: {
         '@shared': path.resolve(__dirname, '../shared'),
       },
     },
     server: {
+      host: true, // reachable from other devices on the local network
       proxy: {
         '/socket.io': { target: apiTarget, ws: true },
         '/rooms': { target: apiTarget },

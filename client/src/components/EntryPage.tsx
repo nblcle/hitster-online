@@ -2,9 +2,11 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Room, RoomSummary } from '../../../shared/types';
 
 interface EntryPageProps {
-  onConnectAndCreateRoom: (displayName: string, email: string, topic: string) => void;
-  onConnectAndJoinRoom: (displayName: string, email: string, roomCode: string) => void;
+  onConnectAndCreateRoom: (displayName: string, topic: string) => void;
+  onConnectAndJoinRoom: (displayName: string, roomCode: string) => void;
   serverUrl?: string;
+  /** Room code from a scanned QR code / invite link */
+  inviteCode?: string | null;
   serverError?: string | null;
   roomJoined?: Room | null;
 }
@@ -20,10 +22,6 @@ function avatarColor(name: string): string {
   return AVATAR_COLORS[sum % AVATAR_COLORS.length];
 }
 
-function isValidEmail(v: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
-}
-
 function statusBadgeClass(status: string): string {
   if (status === 'lobby') return 'badge-lobby';
   if (status === 'round_active') return 'badge-active';
@@ -33,7 +31,7 @@ function statusBadgeClass(status: string): string {
 function statusBadgeText(status: string): string {
   if (status === 'lobby') return 'LOBBY';
   if (status === 'round_active') return 'LIVE';
-  return 'ENDED';
+  return 'BEENDET';
 }
 
 function isRoomJoinable(status: string): boolean {
@@ -44,19 +42,20 @@ export default function EntryPage({
   onConnectAndCreateRoom,
   onConnectAndJoinRoom,
   serverUrl,
+  inviteCode,
   serverError,
   roomJoined,
 }: EntryPageProps) {
-  const [email, setEmail] = useState(() => sessionStorage.getItem('hitster_email') ?? '');
-  const [emailDirty, setEmailDirty] = useState(() => !!sessionStorage.getItem('hitster_email'));
-  const [emailError, setEmailError] = useState(false);
   const [displayName, setDisplayName] = useState(() => sessionStorage.getItem('hitster_display_name') ?? '');
+  const [nameError, setNameError] = useState(false);
   const [joinTopic, setJoinTopic] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [roomsLoading, setRoomsLoading] = useState(true);
+  const [roomsLoaded, setRoomsLoaded] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const topicInputRef = useRef<HTMLInputElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   // Clear connecting spinner when room is joined or an error arrives
   useEffect(() => {
@@ -65,8 +64,7 @@ export default function EntryPage({
     }
   }, [roomJoined, serverError]);
 
-  const resolvedName = displayName.trim() || (email.trim() ? email.trim().split('@')[0] : '');
-  const emailValid = isValidEmail(email);
+  const playerName = displayName.trim();
 
   // Fetch rooms every 10s
   const fetchRooms = useCallback(async () => {
@@ -76,6 +74,7 @@ export default function EntryPage({
       if (res.ok) {
         const data = await res.json() as RoomSummary[];
         setRooms(data);
+        setRoomsLoaded(true);
       }
     } catch {
       // ignore network errors — keep showing old data
@@ -90,44 +89,40 @@ export default function EntryPage({
     return () => clearInterval(interval);
   }, [fetchRooms]);
 
-  function handleEmailBlur() {
-    if (email.trim() && !emailValid) {
-      setEmailError(true);
-      setEmailDirty(true);
-    }
-  }
-
-  function handleEmailChange(v: string) {
-    setEmail(v);
-    sessionStorage.setItem('hitster_email', v);
-    setEmailError(false);
-    setEmailDirty(true);
+  function handleNameChange(v: string) {
+    setDisplayName(v);
+    sessionStorage.setItem('hitster_display_name', v);
+    setNameError(false);
   }
 
   function handleCreateClick() {
-    if (!emailValid) return;
+    if (!playerName) return;
     setShowCreateModal(true);
     setTimeout(() => topicInputRef.current?.focus(), 50);
   }
 
   function handleJoinRoom(roomCode: string) {
-    if (!emailValid) {
-      setEmailError(true);
-      setEmailDirty(true);
+    if (!playerName) {
+      setNameError(true);
+      nameInputRef.current?.focus();
       return;
     }
     if (connecting) return;
     setConnecting(true);
-    onConnectAndJoinRoom(resolvedName || email, email, roomCode);
+    onConnectAndJoinRoom(playerName, roomCode);
   }
 
   function handleCreateSubmit() {
-    if (!emailValid || !joinTopic.trim()) return;
+    if (!playerName || !joinTopic.trim()) return;
     setConnecting(true);
-    onConnectAndCreateRoom(resolvedName || email, email, joinTopic.trim());
+    onConnectAndCreateRoom(playerName, joinTopic.trim());
     setShowCreateModal(false);
     setJoinTopic('');
   }
+
+  const invitedRoom = rooms.find(r => r.code === inviteCode);
+  // Until the list has loaded, the server decides whether the room exists
+  const inviteValid = !roomsLoaded || (!!invitedRoom && isRoomJoinable(invitedRoom.status));
 
   const openRoomCount = rooms.filter(r => r.status !== 'game_over').length;
 
@@ -156,68 +151,78 @@ export default function EntryPage({
             HIT<span className="hero-title-green">STER</span>
           </div>
           <div className="hero-sub">
-            Build your timeline. Guess the decade. First to 6 songs wins.
+            Bau deinen Zeitstrahl. Errate das Jahrzehnt. Wer zuerst genug Songs hat, gewinnt.
           </div>
 
-          {/* Email */}
-          <div className="field">
-            <div className="field-label">
-              <span className="req-dot" />
-              Email address
+          {inviteCode && (
+            <div className={`invite-banner${inviteValid ? '' : ' invalid'}`} data-testid="invite-banner">
+              {inviteValid ? (
+                <>Einladung in Raum <strong>{inviteCode}</strong>{invitedRoom && <> · {invitedRoom.topic}</>}</>
+              ) : (
+                <>Raum <strong>{inviteCode}</strong> gibt es nicht mehr.</>
+              )}
             </div>
-            <input
-              className={`form-input${emailValid && emailDirty ? ' valid' : ''}${emailError ? ' err' : ''}`}
-              type="email"
-              placeholder="you@example.com"
-              autoComplete="email"
-              value={email}
-              onChange={e => handleEmailChange(e.target.value)}
-              onBlur={handleEmailBlur}
-            />
-            {emailError && (
-              <div className="err-msg">Enter a valid email address</div>
-            )}
-          </div>
+          )}
 
           {/* Display name */}
           <div className="field">
             <div className="field-label">
-              Display name{' '}
-              <span className="opt-label">optional</span>
+              <span className="req-dot" />
+              Name
             </div>
             <input
-              className="form-input"
+              ref={nameInputRef}
+              className={`form-input${playerName ? ' valid' : ''}${nameError ? ' err' : ''}`}
               type="text"
-              placeholder="Leave blank to use email"
+              placeholder="Dein Name"
+              autoComplete="nickname"
+              data-testid="name-input"
               maxLength={24}
               value={displayName}
-              onChange={e => { setDisplayName(e.target.value); sessionStorage.setItem('hitster_display_name', e.target.value); }}
+              onChange={e => handleNameChange(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && inviteCode && inviteValid) handleJoinRoom(inviteCode);
+              }}
             />
+            {nameError && (
+              <div className="err-msg">Gib zuerst deinen Namen ein</div>
+            )}
             <div className="preview-row">
-              <div className="pr-label">Shown as</div>
+              <div className="pr-label">Angezeigt als</div>
               <div
                 className="pr-ava"
-                style={resolvedName ? {
-                  background: avatarColor(resolvedName) + '22',
-                  borderColor: avatarColor(resolvedName),
-                  color: avatarColor(resolvedName),
+                style={playerName ? {
+                  background: avatarColor(playerName) + '22',
+                  borderColor: avatarColor(playerName),
+                  color: avatarColor(playerName),
                 } : {}}
               >
-                {resolvedName ? resolvedName[0].toUpperCase() : '?'}
+                {playerName ? playerName[0].toUpperCase() : '?'}
               </div>
-              <div className="pr-name">{resolvedName || '—'}</div>
+              <div className="pr-name">{playerName || '—'}</div>
             </div>
           </div>
 
           <hr className="form-divider" />
 
+          {inviteCode && inviteValid && (
+            <button
+              className="btn btn-join invite-join-btn"
+              disabled={!playerName || connecting}
+              onClick={() => handleJoinRoom(inviteCode)}
+              data-testid="invite-join-btn"
+            >
+              {connecting ? '⏳ Verbinde…' : `▶ Raum ${inviteCode} beitreten`}
+            </button>
+          )}
+
           {/* Create button */}
           <button
             className="btn btn-create"
-            disabled={!emailValid || connecting}
+            disabled={!playerName || connecting}
             onClick={handleCreateClick}
           >
-            {connecting ? '⏳ Connecting…' : '⊕ Create a room'}
+            {connecting ? '⏳ Verbinde…' : '⊕ Raum erstellen'}
           </button>
 
           {/* Server error banner */}
@@ -232,16 +237,16 @@ export default function EntryPage({
         {/* RIGHT: Room Browser */}
         <div className="rooms-col">
           <div className="rooms-header">
-            <div className="rooms-title">Active Rooms</div>
+            <div className="rooms-title">Aktive Räume</div>
             <div className="rooms-count">
-              {roomsLoading ? 'Loading…' : `${openRoomCount} room${openRoomCount !== 1 ? 's' : ''} open`}
+              {roomsLoading ? 'Lädt…' : `${openRoomCount} ${openRoomCount === 1 ? 'Raum' : 'Räume'} offen`}
             </div>
           </div>
 
           {!roomsLoading && rooms.length === 0 && (
             <div className="no-rooms">
               <div className="no-rooms-icon">🎮</div>
-              <div className="no-rooms-text">No rooms yet.<br />Be the first to create one!</div>
+              <div className="no-rooms-text">Noch keine Räume.<br />Erstelle den ersten!</div>
             </div>
           )}
 
@@ -268,8 +273,8 @@ export default function EntryPage({
               title={
                 isRoomJoinable(room.status)
                   ? room.status === 'round_active'
-                    ? 'Click to spectate'
-                    : 'Click to join'
+                    ? 'Klicken zum Zuschauen'
+                    : 'Klicken zum Beitreten'
                   : undefined
               }
             >
@@ -296,7 +301,7 @@ export default function EntryPage({
                       >
                         {i === 0 && room.leaderName ? room.leaderName[0].toUpperCase() : initial}
                       </div>
-                      {i === 0 && room.leaderName ? room.leaderName : `P${i + 1}`}
+                      {i === 0 && room.leaderName ? room.leaderName : `S${i + 1}`}
                     </div>
                   );
                 })}
@@ -305,9 +310,9 @@ export default function EntryPage({
               <div className="rc-progress">
                 {room.roundNumber && room.leaderCards !== undefined && room.cardsToWin ? (
                   <>
-                    <div className="rp-label">Round {room.roundNumber} · Progress</div>
+                    <div className="rp-label">Runde {room.roundNumber} · Fortschritt</div>
                     <div className="rp-leader">
-                      {room.leaderName} — {room.leaderCards} / {room.cardsToWin} cards
+                      {room.leaderName} — {room.leaderCards} / {room.cardsToWin} Karten
                     </div>
                     <div className="rp-bar-wrap">
                       <div
@@ -318,9 +323,9 @@ export default function EntryPage({
                   </>
                 ) : (
                   <>
-                    <div className="rp-label">Waiting to start</div>
+                    <div className="rp-label">Wartet auf Start</div>
                     <div className="rp-waiting">
-                      {room.playerCount} player{room.playerCount !== 1 ? 's' : ''} in lobby
+                      {room.playerCount} Spieler in der Lobby
                     </div>
                   </>
                 )}
@@ -328,7 +333,7 @@ export default function EntryPage({
 
               {isRoomJoinable(room.status) && (
                 <div className="rc-join-hint">
-                  {room.status === 'round_active' ? 'CLICK TO SPECTATE' : 'CLICK TO JOIN'}
+                  {room.status === 'round_active' ? 'ZUSCHAUEN' : 'BEITRETEN'}
                 </div>
               )}
             </div>
@@ -340,14 +345,14 @@ export default function EntryPage({
       {showCreateModal && (
         <div className="modal-overlay" onClick={() => setShowCreateModal(false)}>
           <div className="modal-box" onClick={e => e.stopPropagation()}>
-            <div className="modal-title">Create a Room</div>
+            <div className="modal-title">Raum erstellen</div>
             <div className="field">
-              <div className="field-label">Room Topic / Theme</div>
+              <div className="field-label">Thema / Motto</div>
               <input
                 ref={topicInputRef}
                 className="form-input"
                 type="text"
-                placeholder="e.g. 90s Night, Pop Classics…"
+                placeholder="z. B. 90er-Abend, Pop-Klassiker…"
                 maxLength={40}
                 value={joinTopic}
                 onChange={e => setJoinTopic(e.target.value)}
@@ -360,10 +365,10 @@ export default function EntryPage({
                 disabled={!joinTopic.trim()}
                 onClick={handleCreateSubmit}
               >
-                ⊕ Create
+                ⊕ Erstellen
               </button>
               <button className="btn-cancel" onClick={() => setShowCreateModal(false)}>
-                Cancel
+                Abbrechen
               </button>
             </div>
           </div>

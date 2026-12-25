@@ -1,6 +1,5 @@
-/** Default and maximum cards on a timeline to win a round. */
+/** Cards on a timeline to win a round. The owner may pick any higher number the deck can supply. */
 export const CARDS_TO_WIN_DEFAULT = 6;
-export const CARDS_TO_WIN_MAX = 6;
 export const CARDS_TO_WIN_MIN = 1;
 /** HITSTER! challenge window after placement (ms). Server may shorten in TEST_MODE. */
 export const CHALLENGE_WINDOW_MS = 3000;

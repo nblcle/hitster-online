@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { socket } from '../socket/client';
 /** Restore turn UI when joining or reconnecting mid-round (before turn:started snapshot). */
 function hydrateTurnFromRoom(r) {
@@ -16,6 +16,7 @@ function hydrateTurnFromRoom(r) {
 }
 export function useGame() {
     const [room, setRoom] = useState(null);
+    const [createdRoom, setCreatedRoom] = useState(false);
     const [currentCard, setCurrentCard] = useState(null);
     const [activePlayerId, setActivePlayerId] = useState(null);
     const [previewUrl, setPreviewUrl] = useState(null);
@@ -29,16 +30,30 @@ export function useGame() {
     const [socketError, setSocketError] = useState(null);
     const [playlistPreviewCards, setPlaylistPreviewCards] = useState(null);
     const [playlistPreviewLoading, setPlaylistPreviewLoading] = useState(false);
+    const [yearImportResult, setYearImportResult] = useState(null);
     const sessionId = sessionStorage.getItem('hitster_session_id') ?? '';
+    const roomCodeRef = useRef(null);
+    roomCodeRef.current = room?.code ?? null;
+    // Phones drop the connection when locked; the new socket has to rejoin the room
+    useEffect(() => {
+        const rejoin = () => {
+            if (roomCodeRef.current)
+                socket.emit('room:join', { roomCode: roomCodeRef.current });
+        };
+        socket.on('connect', rejoin);
+        return () => { socket.off('connect', rejoin); };
+    }, []);
     useEffect(() => {
         socket.on('room:created', ({ room: r }) => {
             setRoom(r);
+            setCreatedRoom(true);
             setRoundEnded(null);
             setLastFlip(null);
             setSocketError(null);
         });
         socket.on('room:joined', ({ room: r }) => {
             setRoom(r);
+            setCreatedRoom(false);
             setRoundEnded(null);
             setLastFlip(null);
             setSocketError(null);
@@ -216,9 +231,13 @@ export function useGame() {
             setPlaylistPreviewCards(cards);
             setPlaylistPreviewLoading(false);
         });
+        socket.on('playlist:years-imported', ({ cards, result }) => {
+            setPlaylistPreviewCards(cards);
+            setYearImportResult(result);
+        });
         socket.on('error', (msg) => {
             console.error('[hitster socket error]', msg);
-            setSocketError(typeof msg === 'string' ? msg : msg?.message ?? 'An error occurred');
+            setSocketError(typeof msg === 'string' ? msg : msg?.message ?? 'Ein Fehler ist aufgetreten');
             setPlaylistPreviewLoading(false);
         });
         return () => {
@@ -234,17 +253,16 @@ export function useGame() {
             socket.off('turn:named');
             socket.off('round:ended');
             socket.off('playlist:previewed');
+            socket.off('playlist:years-imported');
             socket.off('error');
         };
     }, [sessionId]);
-    const applySocketAuth = useCallback((displayName, email) => {
+    const applySocketAuth = useCallback((displayName) => {
         sessionStorage.setItem('hitster_display_name', displayName);
-        sessionStorage.setItem('hitster_email', email);
         socket.auth = {
             ...socket.auth,
             sessionId: sessionStorage.getItem('hitster_session_id') ?? '',
             displayName,
-            email,
         };
     }, []);
     const ensureConnected = useCallback((onConnected) => {
@@ -257,19 +275,19 @@ export function useGame() {
             socket.connect();
         }
     }, []);
-    const connect = useCallback((displayName, email) => {
-        applySocketAuth(displayName, email);
+    const connect = useCallback((displayName) => {
+        applySocketAuth(displayName);
         if (!socket.connected && !socket.active) {
             socket.connect();
         }
     }, [applySocketAuth]);
-    const connectAndCreateRoom = useCallback((displayName, email, topic) => {
-        applySocketAuth(displayName, email);
+    const connectAndCreateRoom = useCallback((displayName, topic) => {
+        applySocketAuth(displayName);
         const trimmed = topic.trim();
         ensureConnected(() => socket.emit('room:create', { topic: trimmed }));
     }, [applySocketAuth, ensureConnected]);
-    const connectAndJoinRoom = useCallback((displayName, email, roomCode) => {
-        applySocketAuth(displayName, email);
+    const connectAndJoinRoom = useCallback((displayName, roomCode) => {
+        applySocketAuth(displayName);
         const code = roomCode.trim().toUpperCase();
         ensureConnected(() => socket.emit('room:join', { roomCode: code }));
     }, [applySocketAuth, ensureConnected]);
@@ -280,8 +298,9 @@ export function useGame() {
         const roomCode = code.trim().toUpperCase();
         ensureConnected(() => socket.emit('room:join', { roomCode }));
     }, [ensureConnected]);
-    const startRound = useCallback((mode, playlistLabel, cardsToWin, tokensEnabled) => {
-        socket.emit('round:start', { mode, playlistLabel, cardsToWin, tokensEnabled });
+    const startRound = useCallback((mode, playlistLabel, cardsToWin, tokensEnabled, ownerSpectates) => {
+        setSocketError(null);
+        socket.emit('round:start', { mode, playlistLabel, cardsToWin, tokensEnabled, ownerSpectates });
     }, []);
     const placeCard = useCallback((position) => {
         socket.emit('turn:place', { position });
@@ -313,17 +332,25 @@ export function useGame() {
     const previewPlaylist = useCallback((playlistLabel) => {
         setPlaylistPreviewLoading(true);
         setPlaylistPreviewCards(null);
+        setYearImportResult(null);
+        setSocketError(null);
         socket.emit('playlist:preview', { playlistLabel });
     }, []);
     const clearPlaylistPreview = useCallback(() => {
         setPlaylistPreviewCards(null);
         setPlaylistPreviewLoading(false);
     }, []);
+    const importReleaseYears = useCallback((csv) => {
+        setYearImportResult(null);
+        setSocketError(null);
+        socket.emit('playlist:import-years', { csv });
+    }, []);
     const endGame = useCallback(() => {
         socket.emit('room:end');
     }, []);
     return {
         room,
+        createdRoom,
         currentCard,
         activePlayerId,
         previewUrl,
@@ -337,6 +364,7 @@ export function useGame() {
         socketError,
         playlistPreviewCards,
         playlistPreviewLoading,
+        yearImportResult,
         connect,
         connectAndCreateRoom,
         connectAndJoinRoom,
@@ -354,6 +382,7 @@ export function useGame() {
         leaveTeam,
         previewPlaylist,
         clearPlaylistPreview,
+        importReleaseYears,
         endGame,
     };
 }

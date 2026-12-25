@@ -21,8 +21,8 @@ export function renderGameLog(entries: GameLogEntry[] | undefined): RenderedLogE
     if (isGameLogFlipLine(entry)) {
       const title = escapeHtml(entry.title);
       const html = entry.correct
-        ? `<span class="log-highlight">${title}</span> — <span class="log-correct">✓ Correct!</span>`
-        : `<span class="log-highlight">${title}</span> — <span class="log-wrong">✗ Wrong</span>`;
+        ? `<span class="log-highlight">${title}</span> — <span class="log-correct">✓ Richtig!</span>`
+        : `<span class="log-highlight">${title}</span> — <span class="log-wrong">✗ Falsch</span>`;
       return { id: entry.id, html };
     }
     const who = escapeHtml(entry.who);

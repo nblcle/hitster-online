@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -38,7 +38,7 @@ function FlipRevealAtCard({ card, correct }: { card: Card; correct: boolean }) {
       data-testid="flip-reveal"
     >
       <div className={`flip-reveal-badge${correct ? ' flip-reveal-badge--correct' : ' flip-reveal-badge--wrong'}`}>
-        {correct ? '✓ Correct!' : '✗ Wrong!'}
+        {correct ? '✓ Richtig!' : '✗ Falsch!'}
       </div>
       <div className="flip-reveal-ring" aria-hidden />
       <TimelineCard
@@ -75,7 +75,7 @@ function DraggablePendingCard() {
       {...attributes}
     >
       <FaceDownCard />
-      <div className="timeline-card-dock-label">Drag into a gap above</div>
+      <div className="timeline-card-dock-label">Oben in eine Lücke ziehen</div>
     </div>
   );
 }
@@ -99,7 +99,7 @@ function ChallengeUnderCard({ challengeSeconds, hasChallenged, onChallenge }: Ch
         disabled={hasChallenged || challengeSeconds <= 0}
         data-testid="challenge-btn"
       >
-        {hasChallenged ? 'Challenged ✓' : 'Challenge'}
+        {hasChallenged ? 'Angezweifelt' : 'Anzweifeln'}
       </button>
     </div>
   );
@@ -243,6 +243,16 @@ export function TimelineView({
     return () => clearInterval(id);
   }, [challengeDeadline, showHitsterUnderPlacement]);
 
+  // Long timelines scroll sideways: keep the card being judged in view
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const flipPosition = flipReveal?.position ?? null;
+  useEffect(() => {
+    if (!showPlacedGap && flipPosition === null) return;
+    sectionRef.current
+      ?.querySelector('.flip-reveal-slot, .placed-in-gap')
+      ?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [showPlacedGap, placedPosition, flipPosition]);
+
   const [activeDrag, setActiveDrag] = useState(false);
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -374,7 +384,7 @@ export function TimelineView({
   }
 
   return (
-    <div className={sectionClass} data-testid={testId}>
+    <div className={sectionClass} data-testid={testId} ref={sectionRef}>
       <div className="timeline-label">{label}</div>
       {track}
     </div>

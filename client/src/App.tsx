@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useGame } from './game/useGame';
 import { getServerUrl } from './config';
+import { getInviteCode, returnToEntryPage } from './invite';
 import EntryPage from './components/EntryPage';
 import GameRoom from './components/GameRoom';
 
@@ -12,11 +13,13 @@ export default function App() {
   }, []);
 
   const serverUrl = getServerUrl();
+  const inviteCode = useMemo(getInviteCode, []);
 
   if (!game.room) {
     return (
       <EntryPage
         serverUrl={serverUrl}
+        inviteCode={inviteCode}
         onConnectAndCreateRoom={game.connectAndCreateRoom}
         onConnectAndJoinRoom={game.connectAndJoinRoom}
         serverError={game.socketError}
@@ -28,6 +31,7 @@ export default function App() {
   return (
     <GameRoom
       room={game.room}
+      createdRoom={game.createdRoom}
       currentCard={game.currentCard}
       activePlayerId={game.activePlayerId}
       previewUrl={game.previewUrl}
@@ -53,10 +57,10 @@ export default function App() {
       onClearPlaylistPreview={game.clearPlaylistPreview}
       playlistPreviewCards={game.playlistPreviewCards}
       playlistPreviewLoading={game.playlistPreviewLoading}
+      onImportReleaseYears={game.importReleaseYears}
+      yearImportResult={game.yearImportResult}
       onEndGame={game.endGame}
-      onLeave={() => {
-        window.location.reload();
-      }}
+      onLeave={returnToEntryPage}
     />
   );
 }

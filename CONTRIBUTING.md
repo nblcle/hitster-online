@@ -110,6 +110,7 @@ Event names follow `domain:action` format: `room:*`, `round:*`, `turn:*`, `team:
 - **Engine functions are pure** — take state, return new state, no side effects
 - **Comments only when the WHY is non-obvious** — avoid restating what the code says
 - TypeScript strict mode is on in all packages
+- **Player-facing text is German** (informal "du"), including server error messages and the game log. Code, comments and docs stay English
 
 ---
 

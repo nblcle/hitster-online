@@ -109,7 +109,7 @@ describe('SpotifyClient', () => {
     it('throws when the token request fails', async () => {
       mockFetch.mockResolvedValueOnce(apiFail(401, 'Unauthorized'));
       await expect(client.getPlaylistTracks('abc')).rejects.toThrow(
-        'Spotify token request failed: 401',
+        'Spotify-Anmeldung fehlgeschlagen: 401',
       );
     });
   });
@@ -120,7 +120,7 @@ describe('SpotifyClient', () => {
     it('returns a Card for a track with a preview URL', async () => {
       mockFetch
         .mockResolvedValueOnce(tokenOk())
-        .mockResolvedValueOnce(apiOk({ items: [{ track: makeTrack() }], next: null }));
+        .mockResolvedValueOnce(apiOk({ items: [{ item: makeTrack() }], next: null }));
 
       const cards = await client.getPlaylistTracks('https://open.spotify.com/playlist/abc123');
 
@@ -142,8 +142,8 @@ describe('SpotifyClient', () => {
         .mockResolvedValueOnce(
           apiOk({
             items: [
-              { track: makeTrack({ id: 'no-preview', preview_url: null }) },
-              { track: makeTrack({ id: 'track2', preview_url: 'https://p.scdn.co/2.mp3' }) },
+              { item: makeTrack({ id: 'no-preview', preview_url: null }) },
+              { item: makeTrack({ id: 'track2', preview_url: 'https://p.scdn.co/2.mp3' }) },
             ],
             next: null,
           }),
@@ -159,19 +159,49 @@ describe('SpotifyClient', () => {
       mockFetch
         .mockResolvedValueOnce(tokenOk())
         .mockResolvedValueOnce(
-          apiOk({ items: [{ track: null }, { track: makeTrack() }], next: null }),
+          apiOk({ items: [{ item: null }, { item: makeTrack() }], next: null }),
         );
 
       const cards = await client.getPlaylistTracks('abc123');
       expect(cards).toHaveLength(1);
     });
 
+    it('skips local files, episodes and removed tracks', async () => {
+      const { album: _album, ...episode } = makeTrack({ id: 'episode1' });
+      mockFetch
+        .mockResolvedValueOnce(tokenOk())
+        .mockResolvedValueOnce(
+          apiOk({
+            items: [
+              { item: { ...makeTrack(), id: null } },
+              { item: episode },
+              { item: makeTrack({ id: 'removed', name: '', release_date: '0000' }) },
+              { item: makeTrack({ id: 'ok' }) },
+            ],
+            next: null,
+          }),
+        );
+
+      const cards = await client.getPlaylistTracks('abc123');
+      expect(cards.map((c) => c.trackId)).toEqual(['ok']);
+    });
+
+    it('sets streamUrl to null when Spotify omits preview_url', async () => {
+      const { preview_url: _preview, ...track } = makeTrack();
+      mockFetch
+        .mockResolvedValueOnce(tokenOk())
+        .mockResolvedValueOnce(apiOk({ items: [{ item: track }], next: null }));
+
+      const cards = await client.getPlaylistTracks('abc123');
+      expect(cards[0].streamUrl).toBeNull();
+    });
+
     it('paginates through multiple pages', async () => {
       const page1 = Array.from({ length: 3 }, (_, i) => ({
-        track: makeTrack({ id: `t${i}` }),
+        item: makeTrack({ id: `t${i}` }),
       }));
       const page2 = Array.from({ length: 2 }, (_, i) => ({
-        track: makeTrack({ id: `t${i + 3}` }),
+        item: makeTrack({ id: `t${i + 3}` }),
       }));
 
       mockFetch
@@ -179,7 +209,7 @@ describe('SpotifyClient', () => {
         .mockResolvedValueOnce(
           apiOk({
             items: page1,
-            next: 'https://api.spotify.com/v1/playlists/abc/tracks?offset=50',
+            next: 'https://api.spotify.com/v1/playlists/abc/items?offset=50',
           }),
         )
         .mockResolvedValueOnce(apiOk({ items: page2, next: null }));
@@ -198,13 +228,13 @@ describe('SpotifyClient', () => {
       );
 
       const apiCall = mockFetch.mock.calls[1] as [string];
-      expect(apiCall[0]).toContain('/playlists/37i9dQZF1DXcBWIGoYBM5M/tracks');
+      expect(apiCall[0]).toContain('/playlists/37i9dQZF1DXcBWIGoYBM5M/items');
     });
 
     it('throws for an unrecognisable playlist URL', async () => {
       // extractPlaylistId throws before any network call — no fetch mock needed
       await expect(client.getPlaylistTracks('not-a-url!!!')).rejects.toThrow(
-        'Cannot extract playlist ID',
+        'Keine Playlist-ID gefunden',
       );
     });
 
@@ -212,7 +242,7 @@ describe('SpotifyClient', () => {
       mockFetch
         .mockResolvedValueOnce(tokenOk())
         .mockResolvedValueOnce(
-          apiOk({ items: [{ track: makeTrack({ release_date: '1983' }) }], next: null }),
+          apiOk({ items: [{ item: makeTrack({ release_date: '1983' }) }], next: null }),
         );
 
       const cards = await client.getPlaylistTracks('abc');
@@ -224,7 +254,7 @@ describe('SpotifyClient', () => {
         .mockResolvedValueOnce(tokenOk())
         .mockResolvedValueOnce(
           apiOk({
-            items: [{ track: makeTrack({ artists: [{ name: 'A' }, { name: 'B' }] }) }],
+            items: [{ item: makeTrack({ artists: [{ name: 'A' }, { name: 'B' }] }) }],
             next: null,
           }),
         );
@@ -241,7 +271,7 @@ describe('SpotifyClient', () => {
       mockFetch
         .mockResolvedValueOnce(tokenOk())
         .mockResolvedValueOnce(
-          apiOk({ items: [{ track: makeTrack({ images }) }], next: null }),
+          apiOk({ items: [{ item: makeTrack({ images }) }], next: null }),
         );
 
       const cards = await client.getPlaylistTracks('abc');
@@ -253,7 +283,7 @@ describe('SpotifyClient', () => {
         .mockResolvedValueOnce(tokenOk())
         .mockResolvedValueOnce(apiFail(404, 'Not Found'));
 
-      await expect(client.getPlaylistTracks('badid')).rejects.toThrow('Spotify API error 404');
+      await expect(client.getPlaylistTracks('badid')).rejects.toThrow('Spotify-Fehler 404');
     });
   });
 
@@ -346,6 +376,27 @@ describe('SpotifyClient', () => {
       expect(recUrl).toContain('/recommendations?');
       expect(searchUrl).toContain('/search?');
       expect(searchUrl).toContain('genre%3Arock');
+      expect(searchUrl).toContain('limit=10&');
+    });
+
+    it('keeps search order and pages up to the limit when Spotify omits popularity', async () => {
+      const page = (n: number) =>
+        Array.from({ length: 10 }, (_, i) => {
+          const { popularity: _popularity, ...track } = makeTrack({ id: `p${n}-${i}` });
+          return track;
+        });
+      const next = 'https://api.spotify.com/v1/search?offset=10';
+      mockFetch
+        .mockResolvedValueOnce(tokenOk())
+        .mockResolvedValueOnce(apiFail(404))
+        .mockResolvedValueOnce(apiOk({ tracks: { items: page(0), next } }))
+        .mockResolvedValueOnce(apiOk({ tracks: { items: page(1), next } }));
+
+      const cards = await client.getGenreTracks('rock', 20);
+      expect(cards).toHaveLength(20);
+      expect(cards[0].trackId).toBe('p0-0');
+      expect(cards[19].trackId).toBe('p1-9');
+      expect(mockFetch).toHaveBeenCalledTimes(4);
     });
   });
 
@@ -354,6 +405,13 @@ describe('SpotifyClient', () => {
       expect(client.resolveSeedGenres("90's Rock")).toEqual(['rock']);
       expect(client.resolveSeedGenres('Hip Hop')).toEqual(['hip-hop']);
       expect(client.resolveSeedGenres('EDM')).toEqual(['electronic', 'dance']);
+    });
+
+    it('maps German labels to the same seeds as their English counterparts', () => {
+      expect(client.resolveSeedGenres('90er Rock')).toEqual(['rock']);
+      expect(client.resolveSeedGenres('2010er EDM')).toEqual(['electronic', 'dance']);
+      expect(client.resolveSeedGenres('Klassik')).toEqual(['classical']);
+      expect(client.resolveSeedGenres('Sommerhits')).toEqual(['summer']);
     });
   });
 

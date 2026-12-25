@@ -23,6 +23,8 @@ import {
   leaveTeam,
   isActiveParticipant,
   endGame,
+  isTurnTakerConnected,
+  maxReachableCards,
 } from './engine';
 import type { Room, Card, RoundConfig } from '../../../shared/types';
 
@@ -334,7 +336,7 @@ describe('applyNamingBonus', () => {
 
   it('applySkip throws when tokens < 1', () => {
     const room = makeRoomWithTokens('player1', 0);
-    expect(() => applySkip(room, 'player1')).toThrow('Not enough tokens');
+    expect(() => applySkip(room, 'player1')).toThrow('Zu wenige Token');
   });
 });
 
@@ -378,12 +380,12 @@ describe('applyBuy', () => {
 
   it('throws when player has fewer than 3 tokens', () => {
     const room = roomWithTokens(2);
-    expect(() => applyBuy(room, 'player1')).toThrow('Not enough tokens');
+    expect(() => applyBuy(room, 'player1')).toThrow('Zu wenige Token');
   });
 
   it('throws when it is not the player\'s turn', () => {
     const room = roomWithTokens(3);
-    expect(() => applyBuy(room, 'player2')).toThrow('Not your turn');
+    expect(() => applyBuy(room, 'player2')).toThrow('Du bist nicht dran');
   });
 
   it('throws when not in place phase', () => {
@@ -395,7 +397,7 @@ describe('applyBuy', () => {
         currentTurn: { ...room.activeRound!.currentTurn!, phase: 'challenge' },
       },
     };
-    expect(() => applyBuy(challenged, 'player1')).toThrow('place phase');
+    expect(() => applyBuy(challenged, 'player1')).toThrow('Kaufen geht nur');
   });
 
   it('adds player to pendingSkips', () => {
@@ -541,7 +543,7 @@ describe('drawCard', () => {
   });
 
   it('throws when deck is empty', () => {
-    expect(() => drawCard([])).toThrow('Deck is empty');
+    expect(() => drawCard([])).toThrow('Der Stapel ist leer');
   });
 });
 
@@ -669,7 +671,7 @@ describe('addPlayer', () => {
 
   it('throws when room is game_over', () => {
     const room = { ...createRoom('p1', 'Alice', 'Test'), status: 'game_over' as const };
-    expect(() => addPlayer(room, 'p2', 'Bob')).toThrow('Cannot join a room that has ended');
+    expect(() => addPlayer(room, 'p2', 'Bob')).toThrow('Dieses Spiel ist bereits beendet');
   });
 
   it('addPlayer throws when room has 12 players', () => {
@@ -679,7 +681,7 @@ describe('addPlayer', () => {
       room = addPlayer(room, `p${i}`, `Player${i}`);
     }
     expect(Object.keys(room.players)).toHaveLength(12);
-    expect(() => addPlayer(room, 'p13', 'Player13')).toThrow('Room is full (max 12 players)');
+    expect(() => addPlayer(room, 'p13', 'Player13')).toThrow('Der Raum ist voll (max. 12 Spieler)');
   });
 });
 
@@ -921,7 +923,7 @@ describe('applySkip — tokensEnabled guard', () => {
     const deck = Array.from({ length: 15 }, (_, i) => makeCard(`t${i}`, 1980 + i));
     const config: RoundConfig = { mode: 'original', cardsToWin: 6, tokensEnabled: false };
     const { room: started } = initRound(room, config, deck);
-    expect(() => applySkip(started, 'p1')).toThrow('Tokens are disabled');
+    expect(() => applySkip(started, 'p1')).toThrow('Token sind in diesem Spiel deaktiviert');
   });
 });
 
@@ -941,7 +943,7 @@ describe('applyBuy — tokensEnabled guard', () => {
         currentTurn: { activeId: 'p1', phase: 'place', challenges: [] },
       },
     };
-    expect(() => applyBuy(withTurn, 'p1')).toThrow('Tokens are disabled');
+    expect(() => applyBuy(withTurn, 'p1')).toThrow('Token sind in diesem Spiel deaktiviert');
   });
 });
 
@@ -982,7 +984,7 @@ describe('createTeam', () => {
       room = createTeam(room, `team${i}`, `Team ${i}`, 'p1');
     }
     expect(Object.keys(room.teams)).toHaveLength(6);
-    expect(() => createTeam(room, 'team7', 'Team 7', 'p1')).toThrow('Maximum of 6 teams allowed');
+    expect(() => createTeam(room, 'team7', 'Team 7', 'p1')).toThrow('Es sind höchstens 6 Teams erlaubt');
   });
 });
 
@@ -999,7 +1001,7 @@ describe('joinTeam', () => {
 
   it('throws on unknown team', () => {
     const room = createRoom('p1', 'Alice', 'Test');
-    expect(() => joinTeam(room, 'nonexistent', 'p1')).toThrow('Team not found');
+    expect(() => joinTeam(room, 'nonexistent', 'p1')).toThrow('Team nicht gefunden');
   });
 });
 
@@ -1161,7 +1163,7 @@ describe('addPlayer — spectator mode', () => {
 
   it('throws when joining a game_over room', () => {
     const room = { ...createRoom('owner', 'Owner', 'test'), status: 'game_over' as const };
-    expect(() => addPlayer(room, 'p2', 'Player2')).toThrow('Cannot join a room that has ended');
+    expect(() => addPlayer(room, 'p2', 'Player2')).toThrow('Dieses Spiel ist bereits beendet');
   });
 });
 
@@ -1198,6 +1200,86 @@ describe('endGame', () => {
   });
 });
 
+describe('initRound — owner spectates', () => {
+  const config: RoundConfig = { ...defaultConfig, ownerSpectates: true };
+  const deck = () => Array.from({ length: 20 }, (_, i) => makeCard(`o${i}`, 1970 + i));
+  const roomWithGuests = () =>
+    addPlayer(addPlayer(createRoom('owner', 'Host', 'test'), 'p2', 'Player2'), 'p3', 'Player3');
+
+  it('deals no cards, tokens or turns to the owner', () => {
+    const { room } = initRound(roomWithGuests(), config, deck());
+    const round = room.activeRound!;
+    expect(room.players['owner'].isSpectator).toBe(true);
+    expect(round.turnOrder.sort()).toEqual(['p2', 'p3']);
+    expect(Object.keys(round.timelines).sort()).toEqual(['p2', 'p3']);
+    expect(round.tokens['owner']).toBeUndefined();
+  });
+
+  it('keeps the owner out of the cooperative turn order', () => {
+    const { room } = initRound(roomWithGuests(), { ...config, mode: 'cooperative' }, deck());
+    expect(room.activeRound!.turnOrder.sort()).toEqual(['p2', 'p3']);
+    expect(room.activeRound!.timelines['cooperative'].cards).toHaveLength(2);
+  });
+
+  it('removes the owner from their team and drops the team when it is empty', () => {
+    let room = createTeam(roomWithGuests(), 'teamA', 'A', 'p2');
+    room = createTeam(room, 'teamB', 'B', 'p3');
+    room = createTeam(room, 'teamC', 'C', 'owner');
+    const { room: started } = initRound(room, config, deck());
+    expect(started.activeRound!.turnOrder.sort()).toEqual(['teamA', 'teamB']);
+    expect(started.teams['teamC']).toBeUndefined();
+  });
+
+  it('requires at least one other player', () => {
+    expect(() => initRound(createRoom('owner', 'Host', 'test'), config, deck())).toThrow('nur zuschaust');
+  });
+
+  it('lets the owner play again in the next round', () => {
+    const { room } = initRound(roomWithGuests(), config, deck());
+    const { room: next } = initRound({ ...room, status: 'round_ended' }, defaultConfig, deck());
+    expect(next.players['owner'].isSpectator).toBe(false);
+    expect(next.activeRound!.turnOrder).toContain('owner');
+  });
+});
+
+describe('cards to win above 6', () => {
+  const room = () => addPlayer(createRoom('owner', 'Host', 'test'), 'p2', 'Player2');
+  const deck = (n: number) => Array.from({ length: n }, (_, i) => makeCard(`w${i}`, 1900 + i));
+
+  it('only ends the round at the chosen target', () => {
+    const config: RoundConfig = { ...defaultConfig, cardsToWin: 15 };
+    const { room: started } = initRound(room(), config, deck(40));
+    const withCards = (n: number): Room => ({
+      ...started,
+      activeRound: {
+        ...started.activeRound!,
+        timelines: { ...started.activeRound!.timelines, owner: { ownerId: 'owner', cards: deck(n) } },
+        currentTurn: { activeId: 'owner', phase: 'challenge', placedPosition: n, challenges: [] },
+      },
+    });
+    expect(resolveFlip(withCards(13), makeCard('new', 2020)).winnerId).toBeUndefined();
+    expect(resolveFlip(withCards(14), makeCard('new', 2020)).winnerId).toBe('owner');
+  });
+
+  it('reports how many cards one timeline could reach', () => {
+    const solo = initRound(room(), defaultConfig, deck(20));
+    expect(maxReachableCards(solo.room, solo.deck)).toBe(19); // 1 start card + 18 left
+    const coop = initRound(room(), { ...defaultConfig, mode: 'cooperative' }, deck(20));
+    expect(maxReachableCards(coop.room, coop.deck)).toBe(20);
+  });
+});
+
+describe('isTurnTakerConnected', () => {
+  it('checks the player, or any member of the team', () => {
+    let room = addPlayer(createRoom('owner', 'Host', 'test'), 'p2', 'Player2');
+    room = joinTeam(createTeam(room, 'teamA', 'A', 'owner'), 'teamA', 'p2');
+    room = markDisconnected(room, 'owner');
+    expect(isTurnTakerConnected(room, 'owner')).toBe(false);
+    expect(isTurnTakerConnected(room, 'teamA')).toBe(true);
+    expect(isTurnTakerConnected(markDisconnected(room, 'p2'), 'teamA')).toBe(false);
+  });
+});
+
 describe('initRound with teams', () => {
   it('uses teamIds for turnOrder and creates team timelines', () => {
     let room = createRoom('p1', 'Alice', 'Test');
@@ -1218,7 +1300,7 @@ describe('initRound with teams', () => {
     room = createTeam(room, 'teamA', 'Alpha', 'p1');
     const deck = Array.from({ length: 15 }, (_, i) => makeCard(`t${i}`, 1980 + i));
     const config: RoundConfig = { mode: 'original', cardsToWin: 6, tokensEnabled: true };
-    expect(() => initRound(room, config, deck)).toThrow('Need at least 2 teams');
+    expect(() => initRound(room, config, deck)).toThrow('mindestens 2 Teams');
   });
 });
 
@@ -1244,7 +1326,7 @@ describe('addPlayer — spectator mode', () => {
 
   it('throws when joining a game_over room', () => {
     const room = { ...createRoom('owner', 'Owner', 'test'), status: 'game_over' as const };
-    expect(() => addPlayer(room, 'p2', 'Player2')).toThrow('Cannot join a room that has ended');
+    expect(() => addPlayer(room, 'p2', 'Player2')).toThrow('Dieses Spiel ist bereits beendet');
   });
 });
 

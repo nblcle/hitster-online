@@ -16,7 +16,7 @@ This file is read by Claude Code at the start of every session. Read it fully be
 
 ## What this project is
 
-A browser-based multiplayer implementation of the **Hitster** card game. Players build a chronological timeline of songs by listening to 30-second audio previews and guessing whether each song belongs before or after the ones already on their timeline. First to correctly place 6 cards wins.
+A browser-based multiplayer implementation of the **Hitster** card game. Players build a chronological timeline of songs by listening to 30-second audio previews and guessing whether each song belongs before or after the ones already on their timeline. First to correctly place the target number of cards (default 6, chosen by the owner) wins.
 
 The full functional requirements, architecture, and game rules are in `docs/REQUIREMENTS.md`. Read that file if you need detail on game mechanics.
 
@@ -155,13 +155,13 @@ Each client uses `setTimeout` to start `<audio>.play()` at exactly `playAt`. Do 
 | Challenge | Non-placing participants (not spectators) can challenge during 3s window after placement. Wrong placement → challenger steals card. Correct → challenger loses a token. |
 | Unrevealed song | Only active player sees blurred album art; others hear audio without title/artist/year until flip. |
 | Flip reveal | Result shown ~2s (`FLIP_REVEAL_DISPLAY_MS`); server delays next turn accordingly. |
-| Spectator | Joining mid-round: watch only; plays next round; cannot challenge. |
+| Spectator | Joining mid-round: watch only; plays next round; cannot challenge. The owner can also start a round as spectator (`ownerSpectates`). |
 | Game log | Server-maintained `activeRound.gameLog`; client renders; survives late join. |
 | Leave room | Header **Leave** in lobby and during rounds (reloads to entry page). |
 | Token: skip | Spend 1 to discard current card, draw new one |
 | Token: buy | Spend 3 to place a card directly (before hearing song). Skip next turn. |
 | Token: earn | Name song title + artist correctly = +1 token (max 5) |
-| Win | First to 6 correct cards on timeline |
+| Win | First to the target number of correct cards on timeline (default 6, no fixed maximum) |
 | Deck empty | Player/team with most cards wins. Tiebreaker: highest avg release year. |
 | Disconnect | Skip turn after 15s timeout. Remove from rotation after 2 missed turns. |
 

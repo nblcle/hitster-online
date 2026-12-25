@@ -36,7 +36,7 @@ export function logFlip(room: Room, title: string, correct: boolean): Room {
 
 export function logRoundStarted(room: Room): Room {
   const n = room.activeRound?.roundNumber ?? 1;
-  return logAction(room, 'Game', 'Round started', `Round ${n} is live`);
+  return logAction(room, 'Spiel', 'Runde gestartet', `Runde ${n} läuft`);
 }
 
 export function logPlacement(room: Room, activeParticipantId: string): Room {
@@ -45,14 +45,14 @@ export function logPlacement(room: Room, activeParticipantId: string): Room {
   return logAction(
     room,
     who,
-    'placed a card',
-    `${secs}s to challenge if the spot looks wrong`,
+    'hat eine Karte gelegt',
+    `${secs}s Zeit, um den Platz anzuzweifeln`,
   );
 }
 
 export function logChallenge(room: Room, challengerId: string): Room {
   const who = participantDisplayName(room, challengerId);
-  return logAction(room, who, 'Challenge', 'Challenged the placement');
+  return logAction(room, who, 'zweifelt an', 'Der Platz wird überprüft');
 }
 
 export function logFlipResolution(
@@ -64,25 +64,25 @@ export function logFlipResolution(
 ): Room {
   const placer = participantDisplayName(room, activeParticipantId);
   const placementResult = correct
-    ? `${placer} was correct — card stays on their timeline`
-    : `${placer} was wrong — card discarded`;
+    ? `Richtig – die Karte bleibt auf dem Zeitstrahl`
+    : `Falsch – die Karte wird abgelegt`;
 
-  let updated = logAction(room, placer, 'card revealed', placementResult);
+  let updated = logAction(room, placer, 'deckt auf', placementResult);
   for (const cr of challengeResults) {
     const challenger = participantDisplayName(room, cr.challengerId);
     if (cr.outcome === 'stole_card') {
       updated = logAction(
         updated,
         challenger,
-        'Challenge',
-        `${placer} was wrong — ${challenger} steals the card`,
+        'hat angezweifelt',
+        `${placer} lag falsch – ${challenger} klaut die Karte`,
       );
     } else {
       updated = logAction(
         updated,
         challenger,
-        'Challenge',
-        `${placer} was correct — ${challenger} loses 1 token`,
+        'hat angezweifelt',
+        `${placer} lag richtig – ${challenger} verliert 1 Token`,
       );
     }
   }
@@ -91,7 +91,7 @@ export function logFlipResolution(
 
 export function logSkip(room: Room, participantId: string): Room {
   const who = participantDisplayName(room, participantId);
-  return logAction(room, who, 'skipped', 'Drew a new card — turn continues');
+  return logAction(room, who, 'überspringt', 'Neue Karte gezogen – der Zug geht weiter');
 }
 
 export function logAutoSkip(
@@ -101,6 +101,6 @@ export function logAutoSkip(
 ): Room {
   const who = participantDisplayName(room, participantId);
   const consequence =
-    reason === 'timeout' ? 'Ran out of time — turn skipped' : 'Disconnected — turn skipped';
-  return logAction(room, who, 'turn skipped', consequence);
+    reason === 'timeout' ? 'Zeit abgelaufen – Zug übersprungen' : 'Verbindung getrennt – Zug übersprungen';
+  return logAction(room, who, 'setzt aus', consequence);
 }

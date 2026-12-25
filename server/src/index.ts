@@ -21,7 +21,6 @@ for (const envPath of [
 }
 import {
   CARDS_TO_WIN_DEFAULT,
-  CARDS_TO_WIN_MAX,
   CARDS_TO_WIN_MIN,
   CHALLENGE_WINDOW_MS as DEFAULT_CHALLENGE_WINDOW_MS,
   FLIP_REVEAL_DISPLAY_MS as DEFAULT_FLIP_REVEAL_DISPLAY_MS,
@@ -37,6 +36,7 @@ import type {
   Room,
   Card,
   CardHidden,
+  LanAddressResponse,
 } from '../../shared/types';
 import { createSpotifyClient } from './spotify/client';
 import {
@@ -45,8 +45,10 @@ import {
   isValidSpotifyTrackId,
 } from './spotify/embedPreview';
 import { RoomStore } from './rooms/store';
+import { findLanAddress } from './lanAddress';
 import * as engine from './game/engine';
 import * as gameLog from './game/gameLog';
+import { applyReleaseYears, importReleaseYears } from './game/releaseYears';
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -86,6 +88,12 @@ const pendingCards = new Map<string, ReturnType<typeof engine.drawCard>['card']>
 // roomCode → per-turn challenge list (separate from room state to avoid type pollution)
 const pendingChallenges = new Map<string, Challenge[]>();
 
+// roomCode → cards last shown in the owner's track preview (target of a release-year upload)
+const previewedCards = new Map<string, Card[]>();
+
+// roomCode → corrected release years by trackId, applied to every deck the room loads
+const correctedYears = new Map<string, Map<string, number>>();
+
 // roomCode → challenge window timer
 const challengeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const flipAdvanceTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -93,6 +101,9 @@ const flipAdvanceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 // roomCode → pending empty-room deletion timer
 const pendingDeletes = new Map<string, ReturnType<typeof setTimeout>>();
 const EMPTY_ROOM_TTL_MS = process.env.TEST_MODE === 'true' ? 5_000 : 60_000;
+
+// Upper bound for a round without a playlist (Spotify search returns 10 tracks per request)
+const MAX_RANDOM_TRACKS = 300;
 
 // Disconnect: auto-skip after this delay if still in place phase
 const TURN_TIMEOUT_MS = process.env.TEST_MODE === 'true' ? 3_000 : 15_000;
@@ -118,6 +129,12 @@ app.get('/health', (_req, res) => {
 
 app.get('/rooms', (_req, res) => {
   res.json(store.getSummaries());
+});
+
+// Lets a page opened via localhost build an invite link that works on other devices
+app.get('/api/lan-address', async (_req, res) => {
+  const address = process.env.NODE_ENV === 'production' ? null : await findLanAddress();
+  res.json({ address } satisfies LanAddressResponse);
 });
 
 app.get('/api/spotify/tracks/:trackId/embed-preview', async (req, res) => {
@@ -176,6 +193,11 @@ function clearPlaceTurnTimer(roomCode: string): void {
   if (t !== undefined) { clearTimeout(t); placeTurnTimers.delete(roomCode); }
 }
 
+function clearDisconnectTimer(turnId: string): void {
+  const t = disconnectTimers.get(turnId);
+  if (t !== undefined) { clearTimeout(t); disconnectTimers.delete(turnId); }
+}
+
 function purgeRoomRuntime(roomCode: string): void {
   clearPlaceTurnTimer(roomCode);
   clearChallengeTimer(roomCode);
@@ -183,11 +205,18 @@ function purgeRoomRuntime(roomCode: string): void {
   pendingCards.delete(roomCode);
   pendingChallenges.delete(roomCode);
   liveDecks.delete(roomCode);
+  previewedCards.delete(roomCode);
+  correctedYears.delete(roomCode);
   const pendingDelete = pendingDeletes.get(roomCode);
   if (pendingDelete !== undefined) {
     clearTimeout(pendingDelete);
     pendingDeletes.delete(roomCode);
   }
+}
+
+function withCorrectedYears(roomCode: string, cards: Card[]): Card[] {
+  const years = correctedYears.get(roomCode);
+  return years ? applyReleaseYears(cards, years) : cards;
 }
 
 function scheduleEmptyRoomDeletion(roomCode: string): void {
@@ -210,15 +239,18 @@ function autoSkipActiveTurn(
   playerId: string,
   reason: 'disconnect' | 'timeout',
 ): void {
-  clearPlaceTurnTimer(roomCode);
-  clearChallengeTimer(roomCode);
-  pendingCards.delete(roomCode);
-  pendingChallenges.delete(roomCode);
-
   const cur = store.get(roomCode);
   if (!cur?.activeRound) return;
   if (cur.activeRound.turnOrder[cur.activeRound.turnIndex] !== playerId) return;
-  if (cur.activeRound.currentTurn?.phase !== 'place') return;
+  // No current turn: the turn never started because this player was offline
+  const phase = cur.activeRound.currentTurn?.phase;
+  if (phase && phase !== 'place') return;
+
+  clearPlaceTurnTimer(roomCode);
+  clearChallengeTimer(roomCode);
+  clearDisconnectTimer(playerId);
+  pendingCards.delete(roomCode);
+  pendingChallenges.delete(roomCode);
 
   const withMissed = engine.incrementMissedTurns(
     gameLog.logAutoSkip(cur, playerId, reason),
@@ -250,8 +282,7 @@ function schedulePlaceTurnTimeout(roomCode: string, playerId: string): void {
 }
 
 function scheduleDisconnectSkip(roomCode: string, playerId: string): void {
-  const existing = disconnectTimers.get(playerId);
-  if (existing) clearTimeout(existing);
+  clearDisconnectTimer(playerId);
 
   const timer = setTimeout(() => {
     disconnectTimers.delete(playerId);
@@ -352,7 +383,7 @@ async function startTurn(roomCode: string): Promise<void> {
   }
 
   // If active player is disconnected, schedule auto-skip
-  if (!room.players[activeId]?.isConnected) {
+  if (!engine.isTurnTakerConnected(room, activeId)) {
     scheduleDisconnectSkip(roomCode, activeId);
     return;
   }
@@ -361,14 +392,18 @@ async function startTurn(roomCode: string): Promise<void> {
   const streamUrl = await resolveTurnStreamUrl(card);
   const hidden = { ...baseHidden, streamUrl };
 
+  // Players may have joined or left while the stream URL was being resolved
+  const latest = store.get(roomCode);
+  if (!latest?.activeRound || latest.status !== 'round_active') return;
+
   liveDecks.set(roomCode, remaining);
   pendingCards.set(roomCode, card);
   pendingChallenges.set(roomCode, []);
 
   const updatedRoom = {
-    ...room,
+    ...latest,
     activeRound: {
-      ...room.activeRound,
+      ...latest.activeRound,
       deckRemaining: remaining.length,
       currentCard: hidden,
       currentTurn: {
@@ -382,10 +417,11 @@ async function startTurn(roomCode: string): Promise<void> {
 
   const turnEndsAt = Date.now() + TURN_PLACE_TIMEOUT_MS;
   schedulePlaceTurnTimeout(roomCode, activeId);
+  if (!engine.isTurnTakerConnected(updatedRoom, activeId)) scheduleDisconnectSkip(roomCode, activeId);
 
   io.to(roomCode).emit(
     'turn:started',
-    buildTurnStartedPayload(room, activeId, hidden, streamUrl, turnEndsAt, Date.now() + 600),
+    buildTurnStartedPayload(updatedRoom, activeId, hidden, streamUrl, turnEndsAt, Date.now() + 600),
   );
 }
 
@@ -460,12 +496,13 @@ function resolveAndAdvance(roomCode: string): void {
     return;
   }
 
+  store.set(flippedWithLog);
   clearFlipAdvanceTimer(roomCode);
   const timer = setTimeout(() => {
     flipAdvanceTimers.delete(roomCode);
     const current = store.get(roomCode);
     if (!current?.activeRound || current.status !== 'round_active') return;
-    const advancedRoom = engine.advanceTurn(flippedWithLog);
+    const advancedRoom = engine.advanceTurn(current);
     store.set(advancedRoom);
     io.to(roomCode).emit('room:updated', advancedRoom);
     void startTurn(roomCode);
@@ -480,8 +517,7 @@ function resolveAndAdvance(roomCode: string): void {
 io.on('connection', (socket) => {
   const auth = socket.handshake.auth as SocketAuth;
   const sessionId = auth.sessionId;
-  const email = (auth.email ?? '').trim();
-  const displayName = (auth.displayName ?? '').trim() || email.split('@')[0] || 'Anonymous';
+  const displayName = (auth.displayName ?? '').trim() || 'Anonym';
 
   console.log(`Client connected: ${socket.id} (session: ${sessionId}, name: ${displayName})`);
 
@@ -498,7 +534,7 @@ io.on('connection', (socket) => {
       socket.emit('room:created', { roomCode: room.code, room });
       io.to(room.code).emit('room:updated', room);
     } catch (err) {
-      socket.emit('error', err instanceof Error ? err.message : 'Failed to create room');
+      socket.emit('error', err instanceof Error ? err.message : 'Raum konnte nicht erstellt werden');
     }
   });
 
@@ -508,7 +544,7 @@ io.on('connection', (socket) => {
   socket.on('room:join', (data) => {
     try {
       const existing = store.get(data.roomCode.toUpperCase());
-      if (!existing) { socket.emit('error', 'Room not found'); return; }
+      if (!existing) { socket.emit('error', 'Raum nicht gefunden'); return; }
 
       let updatedRoom: Room;
       if (existing.players[sessionId] && existing.status === 'round_active') {
@@ -525,18 +561,24 @@ io.on('connection', (socket) => {
       const pendingDelete = pendingDeletes.get(updatedRoom.code);
       if (pendingDelete) { clearTimeout(pendingDelete); pendingDeletes.delete(updatedRoom.code); }
 
-      // Cancel any pending disconnect-skip timer for this player
-      const pendingDisconnect = disconnectTimers.get(sessionId);
-      if (pendingDisconnect) {
-        clearTimeout(pendingDisconnect);
-        disconnectTimers.delete(sessionId);
-      }
+      // The current turn may be on hold because this player (or their team) was offline
+      const round = updatedRoom.activeRound;
+      const turnId = round?.turnOrder[round.turnIndex];
+      const resumeTurn =
+        updatedRoom.status === 'round_active' &&
+        turnId !== undefined &&
+        !round?.currentTurn &&
+        disconnectTimers.has(turnId) &&
+        engine.isTurnTakerConnected(updatedRoom, turnId);
+      if (resumeTurn) clearDisconnectTimer(turnId);
+      clearDisconnectTimer(sessionId);
 
       socket.emit('room:joined', { roomCode: updatedRoom.code, room: updatedRoom });
       io.to(updatedRoom.code).emit('room:updated', updatedRoom);
-      void emitTurnSnapshot(socket, updatedRoom);
+      if (resumeTurn) void startTurn(updatedRoom.code);
+      else void emitTurnSnapshot(socket, updatedRoom);
     } catch (err) {
-      socket.emit('error', err instanceof Error ? err.message : 'Failed to join room');
+      socket.emit('error', err instanceof Error ? err.message : 'Beitritt zum Raum fehlgeschlagen');
     }
   });
 
@@ -548,33 +590,51 @@ io.on('connection', (socket) => {
     if (!session) return;
 
     const room = store.get(session.roomCode);
-    if (!room) { socket.emit('error', 'Room not found'); return; }
-    if (room.ownerId !== sessionId) { socket.emit('error', 'Only the room owner can start the round'); return; }
+    if (!room) { socket.emit('error', 'Raum nicht gefunden'); return; }
+    if (room.ownerId !== sessionId) { socket.emit('error', 'Nur der Host kann die Runde starten'); return; }
     if (room.status !== 'lobby' && room.status !== 'round_ended') {
-      socket.emit('error', 'Round already active'); return;
+      socket.emit('error', 'Es läuft bereits eine Runde'); return;
     }
 
     try {
-      const cardsToWin = Math.min(
-        CARDS_TO_WIN_MAX,
-        Math.max(CARDS_TO_WIN_MIN, data.cardsToWin ?? CARDS_TO_WIN_DEFAULT),
-      );
+      const cardsToWin = Number.isSafeInteger(data.cardsToWin)
+        ? Math.max(CARDS_TO_WIN_MIN, data.cardsToWin as number)
+        : CARDS_TO_WIN_DEFAULT;
       const config: RoundConfig = {
         playlistLabel: data.playlistLabel,
         mode: data.mode,
         cardsToWin,
         tokensEnabled: data.tokensEnabled ?? true,
+        ownerSpectates: data.ownerSpectates === true,
       };
 
-      const cards = data.playlistLabel
-        ? await spotify.getTracksForLabel(data.playlistLabel)
-        : await spotify.getRandomTracks(50);
+      // Roughly every second card is placed wrong and discarded
+      const wantedTracks = Object.keys(room.players).length * cardsToWin * 2;
+      const fetched = data.playlistLabel
+        ? await spotify.getTracksForLabel(data.playlistLabel, wantedTracks)
+        : await spotify.getRandomTracks(Math.min(MAX_RANDOM_TRACKS, Math.max(50, wantedTracks)));
+      const cards = withCorrectedYears(session.roomCode, fetched);
 
-      if (cards.length < Object.keys(room.players).length + 5) {
-        socket.emit('error', 'Not enough tracks available to start'); return;
+      // Players may have joined or left while the songs were loading
+      const current = store.get(session.roomCode);
+      if (!current) { socket.emit('error', 'Raum nicht gefunden'); return; }
+      if (current.status !== 'lobby' && current.status !== 'round_ended') {
+        socket.emit('error', 'Es läuft bereits eine Runde'); return;
       }
 
-      const { room: initedRoom, deck } = engine.initRound(room, config, cards);
+      if (cards.length < Object.keys(current.players).length + 5) {
+        socket.emit('error', 'Zu wenige Songs, um zu starten'); return;
+      }
+
+      const { room: initedRoom, deck } = engine.initRound(current, config, cards);
+      const reachable = engine.maxReachableCards(initedRoom, deck);
+      if (reachable < cardsToWin) {
+        socket.emit(
+          'error',
+          `Mit ${cards.length} Songs sind höchstens ${reachable} Karten zum Sieg möglich. Wähle weniger Karten oder eine längere Playlist.`,
+        );
+        return;
+      }
       const initedWithLog = gameLog.logRoundStarted(initedRoom);
       liveDecks.set(session.roomCode, deck);
       store.set(initedWithLog);
@@ -584,7 +644,7 @@ io.on('connection', (socket) => {
 
       await startTurn(session.roomCode);
     } catch (err) {
-      socket.emit('error', err instanceof Error ? err.message : 'Failed to start round');
+      socket.emit('error', err instanceof Error ? err.message : 'Runde konnte nicht gestartet werden');
     }
   });
 
@@ -596,14 +656,45 @@ io.on('connection', (socket) => {
     if (!session) return;
 
     const room = store.get(session.roomCode);
-    if (!room) { socket.emit('error', 'Room not found'); return; }
-    if (room.ownerId !== sessionId) { socket.emit('error', 'Only the room owner can preview tracks'); return; }
+    if (!room) { socket.emit('error', 'Raum nicht gefunden'); return; }
+    if (room.ownerId !== sessionId) { socket.emit('error', 'Nur der Host kann die Song-Vorschau öffnen'); return; }
 
     try {
-      const cards = await spotify.getTracksForLabel(data.playlistLabel);
+      const cards = withCorrectedYears(
+        session.roomCode,
+        await spotify.getTracksForLabel(data.playlistLabel),
+      );
+      if (store.get(session.roomCode)) previewedCards.set(session.roomCode, cards);
       socket.emit('playlist:previewed', { cards });
     } catch (err) {
-      socket.emit('error', err instanceof Error ? err.message : 'Failed to fetch tracks for preview');
+      socket.emit('error', err instanceof Error ? err.message : 'Songs für die Vorschau konnten nicht geladen werden');
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // playlist:import-years
+  // ------------------------------------------------------------------
+  socket.on('playlist:import-years', (data) => {
+    const session = socketSession.get(socket.id);
+    if (!session) return;
+
+    const room = store.get(session.roomCode);
+    if (!room) { socket.emit('error', 'Raum nicht gefunden'); return; }
+    if (room.ownerId !== sessionId) { socket.emit('error', 'Nur der Host kann Erscheinungsjahre ändern'); return; }
+
+    const previewed = previewedCards.get(session.roomCode);
+    if (!previewed) { socket.emit('error', 'Öffne zuerst die Vorschau einer Playlist, bevor du Erscheinungsjahre hochlädst'); return; }
+
+    try {
+      const { cards, years, result } = importReleaseYears(previewed, data.csv);
+      previewedCards.set(session.roomCode, cards);
+      correctedYears.set(
+        session.roomCode,
+        new Map([...(correctedYears.get(session.roomCode) ?? []), ...years]),
+      );
+      socket.emit('playlist:years-imported', { cards, result });
+    } catch (err) {
+      socket.emit('error', err instanceof Error ? err.message : 'Die CSV-Datei konnte nicht gelesen werden');
     }
   });
 
@@ -617,7 +708,7 @@ io.on('connection', (socket) => {
     const room = store.get(session.roomCode);
     if (!room?.activeRound) return;
 
-    if (!engine.isActiveParticipant(room, sessionId)) { socket.emit('error', 'Not your turn'); return; }
+    if (!engine.isActiveParticipant(room, sessionId)) { socket.emit('error', 'Du bist nicht dran'); return; }
 
     try {
       clearPlaceTurnTimer(session.roomCode);
@@ -638,7 +729,7 @@ io.on('connection', (socket) => {
       const timer = setTimeout(() => resolveAndAdvance(roomCode), CHALLENGE_WINDOW_MS);
       challengeTimers.set(roomCode, timer);
     } catch (err) {
-      socket.emit('error', err instanceof Error ? err.message : 'Placement failed');
+      socket.emit('error', err instanceof Error ? err.message : 'Karte konnte nicht gelegt werden');
     }
   });
 
@@ -653,16 +744,16 @@ io.on('connection', (socket) => {
     if (!room?.activeRound?.currentTurn) return;
 
     const { currentTurn } = room.activeRound;
-    if (currentTurn.phase !== 'challenge') { socket.emit('error', 'Not in challenge phase'); return; }
+    if (currentTurn.phase !== 'challenge') { socket.emit('error', 'Anzweifeln ist gerade nicht möglich'); return; }
     if (room.players[sessionId]?.isSpectator) {
-      socket.emit('error', 'Spectators cannot challenge');
+      socket.emit('error', 'Zuschauer können nicht anzweifeln');
       return;
     }
-    if (engine.isActiveParticipant(room, sessionId)) { socket.emit('error', 'Cannot challenge your own placement'); return; }
+    if (engine.isActiveParticipant(room, sessionId)) { socket.emit('error', 'Du kannst deine eigene Karte nicht anzweifeln'); return; }
 
     const challenges = pendingChallenges.get(session.roomCode) ?? [];
     if (challenges.some((c) => c.challengerId === sessionId)) {
-      socket.emit('error', 'You already shouted HITSTER!');
+      socket.emit('error', 'Du hast schon angezweifelt!');
       return;
     }
     challenges.push({ challengerId: sessionId });
@@ -684,7 +775,7 @@ io.on('connection', (socket) => {
     const room = store.get(session.roomCode);
     if (!room?.activeRound) return;
 
-    if (!engine.isActiveParticipant(room, sessionId)) { socket.emit('error', 'Not your turn'); return; }
+    if (!engine.isActiveParticipant(room, sessionId)) { socket.emit('error', 'Du bist nicht dran'); return; }
 
     try {
       clearPlaceTurnTimer(session.roomCode);
@@ -696,7 +787,7 @@ io.on('connection', (socket) => {
       io.to(session.roomCode).emit('room:updated', skippedWithLog);
       startTurn(session.roomCode);
     } catch (err) {
-      socket.emit('error', err instanceof Error ? err.message : 'Skip failed');
+      socket.emit('error', err instanceof Error ? err.message : 'Überspringen fehlgeschlagen');
     }
   });
 
@@ -756,7 +847,7 @@ io.on('connection', (socket) => {
     const room = store.get(session.roomCode);
     if (!room?.activeRound) return;
 
-    if (!engine.isActiveParticipant(room, sessionId)) { socket.emit('error', 'Not your turn'); return; }
+    if (!engine.isActiveParticipant(room, sessionId)) { socket.emit('error', 'Du bist nicht dran'); return; }
 
     try {
       const updatedRoom = engine.applyBuy(room, sessionId);
@@ -765,7 +856,7 @@ io.on('connection', (socket) => {
       io.to(session.roomCode).emit('turn:bought', { playerId: sessionId, tokensUpdated });
       io.to(session.roomCode).emit('room:updated', updatedRoom);
     } catch (err) {
-      socket.emit('error', err instanceof Error ? err.message : 'Buy failed');
+      socket.emit('error', err instanceof Error ? err.message : 'Kaufen fehlgeschlagen');
     }
   });
 
@@ -783,7 +874,7 @@ io.on('connection', (socket) => {
       store.set(updatedRoom);
       io.to(session.roomCode).emit('room:updated', updatedRoom);
     } catch (err) {
-      socket.emit('error', err instanceof Error ? err.message : 'Failed to create team');
+      socket.emit('error', err instanceof Error ? err.message : 'Team konnte nicht erstellt werden');
     }
   });
 
@@ -800,7 +891,7 @@ io.on('connection', (socket) => {
       store.set(updatedRoom);
       io.to(session.roomCode).emit('room:updated', updatedRoom);
     } catch (err) {
-      socket.emit('error', err instanceof Error ? err.message : 'Failed to join team');
+      socket.emit('error', err instanceof Error ? err.message : 'Beitritt zum Team fehlgeschlagen');
     }
   });
 
@@ -817,7 +908,7 @@ io.on('connection', (socket) => {
       store.set(updatedRoom);
       io.to(session.roomCode).emit('room:updated', updatedRoom);
     } catch (err) {
-      socket.emit('error', err instanceof Error ? err.message : 'Failed to leave team');
+      socket.emit('error', err instanceof Error ? err.message : 'Team konnte nicht verlassen werden');
     }
   });
 
@@ -829,7 +920,7 @@ io.on('connection', (socket) => {
     if (!session) return;
     const room = store.get(session.roomCode);
     if (!room) return;
-    if (room.ownerId !== sessionId) { socket.emit('error', 'Only the room owner can end the game'); return; }
+    if (room.ownerId !== sessionId) { socket.emit('error', 'Nur der Host kann das Spiel beenden'); return; }
     const endedRoom = engine.endGame(room);
     store.set(endedRoom);
     io.to(session.roomCode).emit('room:updated', endedRoom);
@@ -844,6 +935,12 @@ io.on('connection', (socket) => {
     const session = socketSession.get(socket.id);
     socketSession.delete(socket.id);
     if (!session) return;
+
+    // A phone that reconnected already has a new socket when the old one times out
+    const reconnected = [...socketSession.values()].some(
+      (s) => s.sessionId === sessionId && s.roomCode === session.roomCode,
+    );
+    if (reconnected) return;
 
     const room = store.get(session.roomCode);
     if (!room) return;

@@ -164,14 +164,6 @@ body {
   flex-shrink: 0;
 }
 
-.opt-label {
-  font-family: 'Rajdhani', sans-serif;
-  font-size: 11px;
-  color: #374151;
-  font-weight: 600;
-  letter-spacing: 0;
-}
-
 .form-input {
   width: 100%;
   background: #1e1e3a;
@@ -539,6 +531,50 @@ body {
   margin-top: 8px;
 }
 
+/* ── Invite (QR code) ── */
+.invite-modal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 360px;
+  max-height: 95vh;
+  overflow-y: auto;
+  padding: 24px;
+  text-align: center;
+}
+.invite-modal .modal-title { margin-bottom: 18px; }
+.invite-qr {
+  width: 232px;
+  height: 232px;
+  flex-shrink: 0;
+  background: #fff;
+}
+.invite-code {
+  margin-top: 18px;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 22px;
+  letter-spacing: 4px;
+  color: #4ade80;
+}
+.invite-hint { margin: 12px 0 6px; font-size: 14px; color: #9ca3af; }
+.invite-url {
+  font-size: 13px;
+  color: #a78bfa;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.invite-modal .btn { margin-top: 18px; }
+.invite-banner {
+  margin-bottom: 20px;
+  padding: 10px 14px;
+  border: 1px solid #4ade80;
+  background: #052e16;
+  color: #bbf7d0;
+  font-size: 15px;
+}
+.invite-banner.invalid { border-color: #ef4444; background: #ef444422; color: #fca5a5; }
+.invite-join-btn { margin-bottom: 10px; }
+
 /* ── GAME ROOM ── */
 
 .game-root {
@@ -558,7 +594,14 @@ body {
   flex-shrink: 0;
 }
 
+@media (max-width: 480px) {
+  .game-header { padding: 10px 14px; gap: 10px; }
+  .game-header .logo { display: none; }
+  .lobby-screen { padding: 24px 16px; }
+}
+
 .room-code-badge {
+  white-space: nowrap;
   font-family: 'Press Start 2P', monospace;
   font-size: 10px;
   color: #4ade80;
@@ -573,6 +616,18 @@ body {
   gap: 12px;
   flex-shrink: 0;
 }
+
+.header-invite-btn {
+  background: none;
+  border: 1px solid #7c3aed;
+  color: #a78bfa;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.header-invite-btn:hover { background: rgba(124, 58, 237, 0.15); color: #c4b5fd; }
 
 .header-leave-btn {
   background: none;
@@ -620,13 +675,6 @@ body {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-}
-
-@media (max-width: 900px) {
-  .game-main {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr auto;
-  }
 }
 
 /* ── Side panels ── */
@@ -915,7 +963,7 @@ body {
 .timeline-track {
   display: flex;
   align-items: flex-start;
-  justify-content: center;
+  justify-content: safe center;
   gap: 12px;
   overflow-x: auto;
   padding: 4px 8px 12px;
@@ -1074,6 +1122,12 @@ body {
   border-radius: 4px;
   cursor: pointer;
 }
+/* Outranks .action-btn below so that "Angezweifelt" fits the card width */
+.action-btn.btn-challenge-timeline {
+  padding: 10px 2px;
+  font-size: 13px;
+  letter-spacing: 0;
+}
 .btn-challenge-timeline:hover:not(:disabled) {
   background: #ef4444;
   border-color: #f87171;
@@ -1093,6 +1147,7 @@ body {
 }
 .timeline-card-dock {
   flex-shrink: 0;
+  touch-action: none;
   cursor: grab;
   text-align: center;
 }
@@ -1625,10 +1680,12 @@ body {
 /* ── Lobby / start screen ── */
 .lobby-screen {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   padding: 40px;
   text-align: center;
 }
@@ -1658,6 +1715,7 @@ body {
   font-size: 15px;
   font-weight: 700;
 }
+.lobby-config-hint { margin-top: 4px; font-size: 13px; color: #9ca3af; text-align: left; }
 .lobby-start-btn {
   background: #4ade80;
   border: 2px solid #16a34a;
@@ -1928,8 +1986,28 @@ body {
   opacity: 0;
   pointer-events: none;
 }
+.track-preview-notice {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: #86efac;
+}
 .track-preview-footer {
   flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+.track-preview-csv-btn {
+  font-size: 12px;
+  padding: 8px 14px;
+  border: 1px solid #374151;
+  background: #111827;
+  color: #e5e7eb;
+  cursor: pointer;
+}
+.track-preview-csv-btn:hover {
+  border-color: #6b7280;
 }
 .track-preview-close-btn {
   font-family: 'Press Start 2P', monospace;
@@ -2080,4 +2158,28 @@ body {
   font-weight: 700;
   cursor: pointer;
   text-transform: uppercase;
+}
+
+/* ── Phones and narrow windows: one scrolling column, timeline first ── */
+@media (max-width: 900px) {
+  .game-main { display: flex; flex-direction: column; overflow-y: auto; }
+  .game-main > * { flex-shrink: 0; }
+  .center-col { order: 1; overflow: visible; }
+  .right-side-panel { order: 2; border-left: none; overflow-y: visible; }
+  .side-panel { order: 3; border-right: none; overflow-y: visible; }
+  .center-timeline-stack,
+  .timeline-section { flex: none; }
+  .timeline-section { overflow-y: visible; }
+}
+
+@media (max-width: 480px) {
+  .now-playing { padding: 12px 16px; gap: 14px; }
+  .album-art-wrap { width: 60px; height: 60px; }
+  .song-timer { font-size: 18px; }
+  .waveform { padding: 0 16px; }
+  .timeline-section { padding: 16px 8px; }
+  .timeline-label { line-height: 1.6; }
+  .actions-bar { padding: 12px; gap: 8px; }
+  .token-panel-label { display: none; }
+  .token-circle { width: 18px; height: 18px; font-size: 9px; }
 }

@@ -8,28 +8,27 @@
  * playwright.config.ts webServer entries).
  */
 
+import { readFile } from 'fs/promises';
 import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-async function fillEmailAndName(page: Page, email: string, name?: string) {
+async function enterName(page: Page, name: string) {
   await page.goto('/');
-  await page.waitForSelector('input[type="email"]');
-  await page.fill('input[type="email"]', email);
-  if (name) {
-    await page.fill('input[placeholder="Leave blank to use email"]', name);
-  }
+  await page.fill('[data-testid="name-input"]', name);
 }
 
 async function createRoom(page: Page, topic: string): Promise<string> {
   const uniqueTopic = `${topic} ${Date.now()}`;
-  await page.click('button:has-text("Create a room")');
+  await page.click('button:has-text("Raum erstellen")');
   await page.waitForSelector('.modal-box');
   await page.fill('.modal-box input[type="text"]', uniqueTopic);
-  await page.click('.modal-box button:has-text("Create")');
+  await page.click('.modal-box button:has-text("Erstellen")');
   await expect(page.locator('[data-testid="lobby-screen"]')).toBeVisible({ timeout: 8_000 });
+  // The invite QR code pops up for the creator
+  await page.click('[data-testid="invite-close-btn"]');
   return uniqueTopic;
 }
 
@@ -63,11 +62,11 @@ async function spectateActiveRoom(page: Page, roomTopic: string): Promise<void> 
 }
 
 // ---------------------------------------------------------------------------
-// 1. Email and name persist when returning to the lobby
+// 1. Name persists when returning to the lobby
 // ---------------------------------------------------------------------------
 
-test('email and name persist after leaving a room', async ({ page }) => {
-  await fillEmailAndName(page, 'persist@example.com', 'PersistBot');
+test('name persists after leaving a room', async ({ page }) => {
+  await enterName(page, 'PersistBot');
   await createRoom(page, 'Persistence Test');
 
   // Verify we're in the room lobby
@@ -76,12 +75,41 @@ test('email and name persist after leaving a room', async ({ page }) => {
   // Leave the room
   await page.click('[data-testid="leave-btn"]');
 
-  // Back at entry page — check values are pre-filled from sessionStorage
-  await expect(page.locator('input[type="email"]')).toHaveValue('persist@example.com');
-  await expect(page.locator('input[placeholder="Leave blank to use email"]')).toHaveValue('PersistBot');
+  // Back at entry page — check the name is pre-filled from sessionStorage
+  await expect(page.locator('[data-testid="name-input"]')).toHaveValue('PersistBot');
 
   // Display name preview chip should show "PersistBot"
   await expect(page.locator('.pr-name')).toHaveText('PersistBot');
+});
+
+// ---------------------------------------------------------------------------
+// 1b. A name is required to create or join a room
+// ---------------------------------------------------------------------------
+
+test('a name is required to create or join a room', async ({ browser }: { browser: Browser }) => {
+  const ctx1: BrowserContext = await browser.newContext();
+  const ctx2: BrowserContext = await browser.newContext();
+  const p1: Page = await ctx1.newPage();
+  const p2: Page = await ctx2.newPage();
+
+  try {
+    await enterName(p1, 'NameHost');
+    const roomTopic = await createRoom(p1, 'Name Required');
+
+    await enterName(p2, '   ');
+    await expect(p2.locator('button:has-text("Raum erstellen")')).toBeDisabled();
+    await p2.locator('[data-testid="room-card-joinable"]', { hasText: roomTopic }).first().click();
+    await expect(p2.locator('.err-msg')).toHaveText('Gib zuerst deinen Namen ein');
+    await expect(p2.locator('[data-testid="lobby-screen"]')).toBeHidden();
+
+    await p2.fill('[data-testid="name-input"]', 'NameGuest');
+    await expect(p2.locator('.err-msg')).toBeHidden();
+    await joinRoomByClick(p2, roomTopic);
+    await expect(p1.locator('[data-testid="lobby-screen"]')).toContainText('NameGuest');
+  } finally {
+    await ctx1.close();
+    await ctx2.close();
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -95,7 +123,7 @@ test('active game appears in lobby with correct status and participant', async (
   const p2: Page = await ctx2.newPage();
 
   try {
-    await fillEmailAndName(p1, 'host@example.com', 'HostPlayer');
+    await enterName(p1, 'HostPlayer');
     const roomCode = await createRoom(p1, 'Active Game Room');
     await startRound(p1);
 
@@ -127,7 +155,7 @@ test("room with genre '90s rock' appears in lobby with genre label", async ({ br
   const p2: Page = await ctx2.newPage();
 
   try {
-    await fillEmailAndName(p1, 'rock@example.com', 'RockBot');
+    await enterName(p1, 'RockBot');
     const roomCode = await createRoom(p1, '90s Rock Night');
     await startRound(p1, "90's rock");
 
@@ -157,7 +185,7 @@ test('room with Spotify playlist URL starts successfully in TEST_MODE', async ({
   const spotifyUrl = 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M';
 
   try {
-    await fillEmailAndName(p1, 'spotify@example.com', 'SpotifyBot');
+    await enterName(p1, 'SpotifyBot');
     const roomCode = await createRoom(p1, 'Spotify Classics');
     await startRound(p1, spotifyUrl);
 
@@ -187,9 +215,9 @@ test('multiple rooms are all visible in the lobby at the same time', async ({ br
   const roomCodes: string[] = [];
 
   const rooms = [
-    { email: 'multi1@example.com', name: 'Multi1', topic: 'Multi Room A', genre: 'pop' },
-    { email: 'multi2@example.com', name: 'Multi2', topic: 'Multi Room B', genre: 'jazz' },
-    { email: 'multi3@example.com', name: 'Multi3', topic: 'Multi Room C', genre: 'rock' },
+    { name: 'Multi1', topic: 'Multi Room A', genre: 'pop' },
+    { name: 'Multi2', topic: 'Multi Room B', genre: 'jazz' },
+    { name: 'Multi3', topic: 'Multi Room C', genre: 'rock' },
   ];
 
   try {
@@ -200,7 +228,7 @@ test('multiple rooms are all visible in the lobby at the same time', async ({ br
       contexts.push(ctx);
       pages.push(page);
 
-      await fillEmailAndName(page, r.email, r.name);
+      await enterName(page, r.name);
       const code = await createRoom(page, r.topic);
       roomCodes.push(code);
       await startRound(page, r.genre);
@@ -226,7 +254,7 @@ test('multiple rooms are all visible in the lobby at the same time', async ({ br
 // ---------------------------------------------------------------------------
 
 test('start round button transitions lobby to active game', async ({ page }) => {
-  await fillEmailAndName(page, 'starter@example.com', 'StarterBot');
+  await enterName(page, 'StarterBot');
   await createRoom(page, 'Start Button Test');
 
   // Verify we are in the lobby
@@ -244,7 +272,7 @@ test('start round button transitions lobby to active game', async ({ page }) => 
 // ---------------------------------------------------------------------------
 
 test('start round button disables while starting', async ({ page }) => {
-  await fillEmailAndName(page, 'disabler@example.com', 'DisablerBot');
+  await enterName(page, 'DisablerBot');
   await createRoom(page, 'Disable Test');
 
   await expect(page.locator('[data-testid="start-round-btn"]')).toBeEnabled();
@@ -269,7 +297,7 @@ test('room disappears from lobby after last player leaves', async ({ browser }: 
   const p2: Page = await ctx2.newPage();
 
   try {
-    await fillEmailAndName(p1, 'alone@example.com', 'LonelyBot');
+    await enterName(p1, 'LonelyBot');
     const roomCode = await createRoom(p1, 'Lonely Room');
 
     // Confirm room appears in lobby
@@ -296,7 +324,7 @@ test('room disappears from lobby after last player leaves', async ({ browser }: 
 // ---------------------------------------------------------------------------
 
 test('skip and buy buttons are visible during active turn', async ({ page }) => {
-  await fillEmailAndName(page, 'turnui@example.com', 'TurnUIBot');
+  await enterName(page, 'TurnUIBot');
   await createRoom(page, 'Turn UI Test');
   await startRound(page);
 
@@ -325,9 +353,9 @@ test('joiner sees host timeline and placement during challenge', async ({ browse
   const p2: Page = await ctx2.newPage();
 
   try {
-    await fillEmailAndName(p1, 'host-watch@example.com', 'HostWatch');
+    await enterName(p1, 'HostWatch');
     const roomTopic = await createRoom(p1, 'Watch Timeline Test');
-    await fillEmailAndName(p2, 'joiner-watch@example.com', 'JoinerWatch');
+    await enterName(p2, 'JoinerWatch');
     await joinRoomByClick(p2, roomTopic);
     await startRound(p1);
 
@@ -338,19 +366,19 @@ test('joiner sees host timeline and placement during challenge', async ({ browse
     await expect(p2.locator('[data-testid="timeline-gap-0"]').or(p2.locator('[data-testid="watch-timeline"]'))).toBeVisible({
       timeout: 8_000,
     });
-    if (await p2.locator('[data-testid="sidebar-turn-status"]').getByText(/your turn/i).isVisible()) {
+    if (await p2.locator('[data-testid="sidebar-turn-status"]').getByText(/du bist dran/i).isVisible()) {
       await p2.click('[data-testid="timeline-gap-0"]');
-      await p2.click('button:has-text("CONFIRM PLACE")');
+      await p2.click('button:has-text("PLATZ BESTÄTIGEN")');
     }
 
-    await expect(p1.locator('[data-testid="sidebar-turn-status"]')).toContainText(/your turn/i, { timeout: 20_000 });
+    await expect(p1.locator('[data-testid="sidebar-turn-status"]')).toContainText(/du bist dran/i, { timeout: 20_000 });
     await expect(p2.locator('[data-testid="watch-timeline"]')).toBeVisible({ timeout: 90_000 });
-    await expect(p2.locator('[data-testid="watch-timeline"]')).toContainText("HOSTWATCH'S TIMELINE");
+    await expect(p2.locator('[data-testid="watch-timeline"]')).toContainText('ZEITSTRAHL VON HOSTWATCH');
     await expect(p2.locator('[data-testid="my-timeline-disabled"]')).toBeVisible();
 
     await expect(p1.locator('[data-testid="timeline-gap-0"]')).toBeVisible({ timeout: 8_000 });
     await p1.click('[data-testid="timeline-gap-0"]');
-    await p1.click('button:has-text("CONFIRM PLACE")');
+    await p1.click('button:has-text("PLATZ BESTÄTIGEN")');
 
     await expect(p2.locator('[data-testid="watch-timeline"] .timeline-card.face-down')).toBeVisible({
       timeout: 8_000,
@@ -374,17 +402,17 @@ test('mid-round joiner sees active timeline and now playing', async ({ browser }
   const p2: Page = await ctx2.newPage();
 
   try {
-    await fillEmailAndName(p1, 'host-spec@example.com', 'HostSpec');
+    await enterName(p1, 'HostSpec');
     const roomTopic = await createRoom(p1, 'Mid Spectate Test');
     await startRound(p1);
 
     await expect(p1.locator('[data-testid="round-active"]')).toBeVisible({ timeout: 8_000 });
 
-    await fillEmailAndName(p2, 'late-spec@example.com', 'LateSpec');
+    await enterName(p2, 'LateSpec');
     await spectateActiveRoom(p2, roomTopic);
 
     await expect(p2.locator('[data-testid="watch-timeline"]')).toBeVisible({ timeout: 15_000 });
-    await expect(p2.locator('[data-testid="watch-timeline"]')).toContainText("HOSTSPEC'S TIMELINE");
+    await expect(p2.locator('[data-testid="watch-timeline"]')).toContainText('ZEITSTRAHL VON HOSTSPEC');
     await expect(p2.locator('[data-testid="now-playing-status"]')).toBeVisible({ timeout: 15_000 });
     await expect(p2.locator('.now-playing .song-title')).toHaveCount(0);
   } finally {
@@ -398,7 +426,7 @@ test('mid-round joiner sees active timeline and now playing', async ({ browser }
 // ---------------------------------------------------------------------------
 
 test('name song panel is visible and inputs work during active turn', async ({ page }) => {
-  await fillEmailAndName(page, 'namesong@example.com', 'NameSongBot');
+  await enterName(page, 'NameSongBot');
   await createRoom(page, 'Name Song Test');
   await startRound(page);
 
@@ -429,11 +457,11 @@ test('disconnected player turn auto-advances after timeout', async ({ browser }:
 
   try {
     // p1 creates room and starts round
-    await fillEmailAndName(p1, 'host-dc@example.com', 'HostBot');
+    await enterName(p1, 'HostBot');
     const roomCode = await createRoom(p1, 'Disconnect Test');
 
     // p2 joins by double-clicking the room in the lobby list
-    await fillEmailAndName(p2, 'joiner-dc@example.com', 'JoinerBot');
+    await enterName(p2, 'JoinerBot');
     await joinRoomByClick(p2, roomCode);
 
     await startRound(p1);
@@ -443,7 +471,7 @@ test('disconnected player turn auto-advances after timeout', async ({ browser }:
     await expect(p2.locator('[data-testid="round-active"]')).toBeVisible({ timeout: 8_000 });
 
     // Record which player has the first turn and disconnect them
-    // p2 sees "You" when p2 is active, "HostBot" when p1 is active
+    // p2 sees "Du" when p2 is active, "HostBot" when p1 is active
     const firstActivePlayerEl = p2.locator('.active-player .player-name');
     const firstActiveName = await firstActivePlayerEl.textContent({ timeout: 5_000 });
 
@@ -453,7 +481,7 @@ test('disconnected player turn auto-advances after timeout', async ({ browser }:
       await ctx1.close(); // p1 (HostBot) is active — disconnect p1, observe from p2
       observerPage = p2;
     } else {
-      await ctx2.close(); // p2 (JoinerBot/You) is active — disconnect p2, observe from p1
+      await ctx2.close(); // p2 (JoinerBot/Du) is active — disconnect p2, observe from p1
       observerPage = p1;
     }
 
@@ -474,7 +502,7 @@ test('disconnected player turn auto-advances after timeout', async ({ browser }:
 // ---------------------------------------------------------------------------
 
 test('mode selector shows all modes and can be changed', async ({ page }) => {
-  await fillEmailAndName(page, 'mode-host@example.com', 'ModeHost');
+  await enterName(page, 'ModeHost');
   await createRoom(page, 'Mode Test');
   await expect(page.locator('[data-testid="lobby-screen"]')).toBeVisible({ timeout: 8_000 });
 
@@ -494,4 +522,168 @@ test('mode selector shows all modes and can be changed', async ({ page }) => {
   // Cards-to-win and tokens-enabled are visible
   await expect(page.locator('[data-testid="cards-to-win-input"]')).toBeVisible();
   await expect(page.locator('[data-testid="tokens-enabled-toggle"]')).toBeVisible();
+});
+
+// ---------------------------------------------------------------------------
+// Invite via QR code / ?room= link
+// ---------------------------------------------------------------------------
+
+test('creator gets a QR code invite and a guest joins through its link', async ({ browser }: { browser: Browser }) => {
+  const ctx1: BrowserContext = await browser.newContext();
+  const ctx2: BrowserContext = await browser.newContext();
+  const p1: Page = await ctx1.newPage();
+  const p2: Page = await ctx2.newPage();
+
+  try {
+    await enterName(p1, 'QrHost');
+    await p1.click('button:has-text("Raum erstellen")');
+    await p1.fill('.modal-box input[type="text"]', 'QR Room');
+    await p1.click('.modal-box button:has-text("Erstellen")');
+
+    await expect(p1.locator('[data-testid="invite-modal"] svg')).toBeVisible({ timeout: 8_000 });
+    const link = new URL((await p1.locator('[data-testid="invite-url"]').textContent()) ?? '');
+    expect(link.searchParams.get('room')).toMatch(/^[A-Z0-9]{4}$/);
+
+    // Same path as the QR code; the host stays on baseURL because the test server only allows that origin
+    await p2.goto(`/${link.search}`);
+    await expect(p2.locator('[data-testid="invite-banner"]')).toContainText('QR Room');
+    await expect(p2.locator('[data-testid="invite-join-btn"]')).toBeDisabled();
+    await p2.fill('[data-testid="name-input"]', 'QrGuest');
+    await p2.click('[data-testid="invite-join-btn"]');
+    await expect(p2.locator('[data-testid="lobby-screen"]')).toContainText('QrHost', { timeout: 8_000 });
+    await expect(p2.locator('[data-testid="invite-modal"]')).toBeHidden();
+
+    // The invite can be closed and reopened, and leaving drops the invite from the URL
+    await p1.click('[data-testid="invite-close-btn"]');
+    await expect(p1.locator('[data-testid="invite-modal"]')).toBeHidden();
+    await p1.click('[data-testid="invite-btn"]');
+    await expect(p1.locator('[data-testid="invite-modal"]')).toBeVisible();
+    await p2.locator('[data-testid="leave-btn"]').first().click();
+    await expect(p2.locator('[data-testid="name-input"]')).toBeVisible();
+    await expect(p2.locator('[data-testid="invite-banner"]')).toBeHidden();
+  } finally {
+    await ctx1.close();
+    await ctx2.close();
+  }
+});
+
+test('invite link to a room that no longer exists says so', async ({ page }) => {
+  await page.goto('/?room=0000');
+  await expect(page.locator('[data-testid="invite-banner"]')).toContainText('gibt es nicht mehr');
+  await expect(page.locator('[data-testid="invite-join-btn"]')).toBeHidden();
+});
+
+// ---------------------------------------------------------------------------
+// Host watches on a shared screen while the others play on their phones
+// ---------------------------------------------------------------------------
+
+test('host starts as spectator and a phone player survives a lost connection', async ({ browser }: { browser: Browser }) => {
+  const ctx1: BrowserContext = await browser.newContext();
+  const ctx2: BrowserContext = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true });
+  const host: Page = await ctx1.newPage();
+  const phone: Page = await ctx2.newPage();
+
+  // Lets the test cut the phone's connection, as a locked screen does
+  const dropConnection: Array<() => Promise<void>> = [];
+  await phone.routeWebSocket(/\/socket\.io\//, (ws) => {
+    const server = ws.connectToServer();
+    dropConnection.push(async () => { await server.close(); await ws.close(); });
+  });
+
+  try {
+    await enterName(host, 'TV');
+    const roomTopic = await createRoom(host, 'Shared Screen');
+    await host.check('[data-testid="owner-spectates-toggle"]');
+    await expect(host.locator('[data-testid="start-round-btn"]')).toBeDisabled();
+
+    await enterName(phone, 'PhonePlayer');
+    await joinRoomByClick(phone, roomTopic);
+    await host.click('[data-testid="start-round-btn"]');
+
+    await expect(host.locator('.spectator-banner')).toContainText('Dieser Bildschirm zeigt das Spiel', { timeout: 8_000 });
+    await expect(host.locator('[data-testid="watch-timeline"]')).toContainText('PHONEPLAYER', { timeout: 8_000 });
+    await expect(host.locator('.player-item')).toHaveCount(1);
+    await expect(host.locator('[data-testid="skip-btn"]')).toBeHidden();
+    await expect(phone.locator('[data-testid="timeline-gap-0"]')).toBeVisible({ timeout: 8_000 });
+
+    await expect.poll(() => dropConnection.length).toBeGreaterThan(0);
+    await dropConnection[dropConnection.length - 1]();
+    await expect(host.locator('.player-disconnected-badge')).toBeVisible();
+    await expect(host.locator('.player-disconnected-badge')).toBeHidden({ timeout: 8_000 });
+
+    await phone.locator('[data-testid="timeline-gap-0"]').tap();
+    await phone.locator('button:has-text("PLATZ BESTÄTIGEN")').tap();
+    await expect(host.locator('[data-testid="flip-reveal"]')).toBeVisible({ timeout: 8_000 });
+  } finally {
+    await ctx1.close();
+    await ctx2.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Any number of cards to win
+// ---------------------------------------------------------------------------
+
+test('owner can pick more than 6 cards, up to what the songs allow', async ({ page }) => {
+  await enterName(page, 'HighTarget');
+  await createRoom(page, 'Long Game');
+  const input = page.locator('[data-testid="cards-to-win-input"]');
+  const start = page.locator('[data-testid="start-round-btn"]');
+
+  await input.fill('');
+  await expect(start).toBeDisabled();
+  await input.pressSequentially('5000');
+  await expect(input).toHaveValue('5000');
+  await start.click();
+  await expect(page.locator('.server-error-msg')).toContainText('Karten zum Sieg möglich');
+  await start.click();
+  await expect(page.locator('.server-error-msg')).toBeVisible();
+  await expect(start).toBeEnabled();
+
+  await input.fill('12');
+  await start.click();
+  await expect(page.locator('[data-testid="round-active"]')).toBeVisible({ timeout: 8_000 });
+  await expect(page.locator('.round-info-val-green')).toHaveText('12 Karten');
+});
+
+// ---------------------------------------------------------------------------
+// Release-year corrections via CSV
+// ---------------------------------------------------------------------------
+
+test('owner exports release years, uploads corrections, and the round uses them', async ({ page }) => {
+  await enterName(page, 'YearFixer');
+  await createRoom(page, 'Year Corrections');
+  await page.fill('[data-testid="playlist-label-input"]', 'rock');
+  await page.click('[data-testid="preview-tracks-btn"]');
+  await expect(page.locator('[data-testid="track-preview-modal"]')).toBeVisible();
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.click('[data-testid="export-years-btn"]'),
+  ]);
+  const csv = await readFile(await download.path(), 'utf8');
+  const trackCount = await page.locator('.track-preview-row').count();
+  expect(csv.trim().split('\r\n')).toHaveLength(trackCount + 1);
+
+  const upload = (content: string) =>
+    page.setInputFiles('[data-testid="import-years-input"]', {
+      name: 'years.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(content),
+    });
+
+  await upload('title,artist\nx,y');
+  await expect(page.locator('[data-testid="year-import-error"]')).toContainText('track_id');
+
+  await upload(csv.replace(/\d{4}(?=\r\n)/g, '1901'));
+  await expect(page.locator('[data-testid="year-import-result"]')).toContainText(
+    `${trackCount} Erscheinungsjahre aktualisiert`,
+  );
+  await expect(page.locator('[data-testid="year-import-error"]')).toBeHidden();
+  await expect(page.locator('.track-preview-year', { hasText: '1901' })).toHaveCount(trackCount);
+
+  await page.click('.track-preview-close-btn');
+  await page.click('[data-testid="start-round-btn"]');
+  await expect(page.locator('[data-testid="round-active"]')).toBeVisible({ timeout: 8_000 });
+  await expect(page.locator('[data-testid="round-active"]').getByText('1901').first()).toBeVisible();
 });

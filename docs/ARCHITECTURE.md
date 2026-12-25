@@ -54,6 +54,9 @@ Key functions:
 ### `server/src/game/gameLog.ts`
 Appends structured lines to `activeRound.gameLog` (placements, challenges, flips, skips). Used for the in-round log panel and late joiners.
 
+### `shared/releaseYearCsv.ts` and `server/src/game/releaseYears.ts`
+The shared file defines the release-year CSV format (client builds it, server parses it). `releaseYears.ts` applies uploaded corrections to `Card[]` as pure functions.
+
 ### `server/src/rooms/store.ts`
 Thin wrapper around `Map<string, Room>`. Provides `get`, `set`, `delete`, `getAll`, `getSummaries`. No logic beyond storage and projection to `RoomSummary`.
 
@@ -69,14 +72,19 @@ socketSession  — socketId → { sessionId, roomCode }
 liveDecks      — remaining deck (Card[]) for each active room
 pendingCards   — card drawn this turn, not yet resolved
 pendingChallenges — challenges collected during challenge window
+previewedCards    — cards last shown in the owner's track preview
+correctedYears    — release years from an uploaded CSV (trackId → year), applied to every deck the room loads
 challengeTimers   — setTimeout handle for each challenge window
 flipAdvanceTimers — delay `advanceTurn` until flip reveal UI completes (`FLIP_REVEAL_DISPLAY_MS`)
 pendingDeletes    — delete room after EMPTY_ROOM_TTL when every player is offline (any room status)
 disconnectTimers  — per-player auto-skip timers
 ```
 
+### `server/src/lanAddress.ts` and `client/src/invite.ts`
+Build the invite link behind the QR code. A page opened via `localhost` asks `GET /api/lan-address` for the computer's network address, because `localhost` would point a phone at itself. The endpoint returns `null` in production, where the page origin is already public.
+
 ### `client/src/socket/client.ts`
-Creates the typed `io()` connection, attaches `sessionId`, `displayName`, and `email` as Socket.io `auth`. Re-exports the socket instance for use across the app.
+Creates the typed `io()` connection, attaches `sessionId` and `displayName` as Socket.io `auth`. Re-exports the socket instance for use across the app.
 
 ### `client/src/game/useGame.ts`
 React hook. Manages local UI state and maps Socket.io events to state updates. The only component allowed to call `socket.emit(...)`. All child components receive props or context — they never touch the socket directly.
@@ -155,7 +163,7 @@ When `room.useTeams = true`, timelines and token pools are keyed by `teamId`, no
 
 ## Player identity
 
-Players are identified by `sessionId` — a UUID generated client-side on first visit and stored in `sessionStorage`. On reconnect, the same `sessionId` allows the server to restore the player's state. Email is stored in `Player` but is never broadcast to other clients.
+Players are identified by `sessionId` — a UUID generated client-side on first visit and stored in `sessionStorage`. On reconnect, the same `sessionId` allows the server to restore the player's state.
 
 ---
 

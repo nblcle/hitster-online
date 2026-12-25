@@ -15,10 +15,9 @@ export type TokenStrategy = 'hoard' | 'spend' | 'balanced';
 export interface Player {
   id: string;         // sessionId (UUID, generated client-side)
   displayName: string;
-  email?: string;     // never shared with other clients
   isConnected: boolean;
   missedTurns: number;
-  isSpectator?: boolean; // true when player joins a ROUND_ACTIVE room
+  isSpectator?: boolean; // joined mid-round, or owner of a round with ownerSpectates
 }
 
 export interface Team {
@@ -53,8 +52,9 @@ export interface Timeline {
 export interface RoundConfig {
   playlistLabel?: string;     // Spotify playlist label / genre tag
   mode: GameMode;
-  cardsToWin: number;         // default 6, max 6
+  cardsToWin: number;         // default 6, limited only by the deck
   tokensEnabled: boolean;     // false disables all token mechanics
+  ownerSpectates?: boolean;   // owner only watches (shared screen); everyone else plays
 }
 
 export interface RoundSummary {
@@ -144,9 +144,19 @@ export interface RoomSummary {
 // Socket.io event payloads
 // ----------------------------
 
+/** Outcome of uploading a CSV with corrected release years. */
+export interface YearImportResult {
+  updated: number;        // cards whose year changed
+  unknownTracks: number;  // valid rows for tracks that are not in the previewed list
+  invalidRows: number[];  // spreadsheet row numbers with a missing/invalid track ID or year
+}
+
 export interface ServerToClientEvents {
   /** Emitted to requesting socket with full card list for preview */
   'playlist:previewed': (data: { cards: Card[] }) => void;
+
+  /** Emitted to requesting socket after a release-year CSV was applied to the previewed cards */
+  'playlist:years-imported': (data: { cards: Card[]; result: YearImportResult }) => void;
 
   /** Emitted to creator after room:create succeeds */
   'room:created': (data: { roomCode: string; room: Room }) => void;
@@ -215,6 +225,9 @@ export interface ClientToServerEvents {
   /** Fetch a track list for a playlist URL or genre label (preview/cheat mode) */
   'playlist:preview': (data: { playlistLabel: string }) => void;
 
+  /** Owner uploads corrected release years for the previewed cards; kept for the room's lifetime */
+  'playlist:import-years': (data: { csv: string }) => void;
+
   /** Create a new room. Player identity comes from socket.handshake.auth */
   'room:create': (data: { topic: string }) => void;
 
@@ -222,7 +235,7 @@ export interface ClientToServerEvents {
   'room:join': (data: { roomCode: string }) => void;
 
   /** Owner starts the round */
-  'round:start': (data: { playlistLabel?: string; mode: GameMode; cardsToWin?: number; tokensEnabled?: boolean }) => void;
+  'round:start': (data: { playlistLabel?: string; mode: GameMode; cardsToWin?: number; tokensEnabled?: boolean; ownerSpectates?: boolean }) => void;
 
   /** Active player places their card at position (0 = before all, n = after all) */
   'turn:place': (data: { position: number }) => void;
@@ -259,7 +272,11 @@ export interface ClientToServerEvents {
 export interface SocketAuth {
   sessionId: string;     // UUID, generated client-side
   displayName: string;   // shown to other players
-  email?: string;        // never shared
+}
+
+/** GET /api/lan-address — null in production or when no network is available */
+export interface LanAddressResponse {
+  address: string | null;
 }
 
 /** GET /api/spotify/tracks/:trackId/embed-preview */

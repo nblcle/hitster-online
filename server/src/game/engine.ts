@@ -64,10 +64,10 @@ export function addPlayer(room: Room, playerId: string, displayName: string): Ro
     return markReconnected(room, playerId);
   }
   if (room.status === 'game_over') {
-    throw new Error('Cannot join a room that has ended');
+    throw new Error('Dieses Spiel ist bereits beendet');
   }
   if (Object.keys(room.players).length >= 12) {
-    throw new Error('Room is full (max 12 players)');
+    throw new Error('Der Raum ist voll (max. 12 Spieler)');
   }
   const isSpectator = room.status === 'round_active';
   const player: Player = { id: playerId, displayName, isConnected: true, missedTurns: 0, isSpectator };
@@ -113,9 +113,9 @@ export function markReconnected(room: Room, playerId: string): Room {
 
 /** Create a new team and add the creator to it */
 export function createTeam(room: Room, teamId: string, teamName: string, creatorId: string): Room {
-  if (room.status !== 'lobby') throw new Error('Cannot create teams after round has started');
+  if (room.status !== 'lobby') throw new Error('Nach dem Rundenstart können keine Teams mehr erstellt werden');
   if (Object.keys(room.teams).length >= 6) {
-    throw new Error('Maximum of 6 teams allowed');
+    throw new Error('Es sind höchstens 6 Teams erlaubt');
   }
   const newTeam: Team = { id: teamId, name: teamName.trim(), playerIds: [creatorId] };
   // Remove creator from any existing teams
@@ -129,9 +129,9 @@ export function createTeam(room: Room, teamId: string, teamName: string, creator
 
 /** Join a team; auto-leaves current team */
 export function joinTeam(room: Room, teamId: string, playerId: string): Room {
-  if (room.status !== 'lobby') throw new Error('Cannot change teams after round has started');
+  if (room.status !== 'lobby') throw new Error('Nach dem Rundenstart kannst du das Team nicht mehr wechseln');
   const team = room.teams[teamId];
-  if (!team) throw new Error('Team not found');
+  if (!team) throw new Error('Team nicht gefunden');
   const cleanedTeams = removePlayerFromTeams(room.teams, playerId);
   return {
     ...room,
@@ -144,7 +144,7 @@ export function joinTeam(room: Room, teamId: string, playerId: string): Room {
 
 /** Leave current team */
 export function leaveTeam(room: Room, playerId: string): Room {
-  if (room.status !== 'lobby') throw new Error('Cannot leave teams after round has started');
+  if (room.status !== 'lobby') throw new Error('Nach dem Rundenstart kannst du das Team nicht mehr verlassen');
   const updatedTeams = removePlayerFromTeams(room.teams, playerId);
   // Remove empty teams and disable useTeams if no teams have players
   const nonEmptyTeams = Object.fromEntries(
@@ -173,6 +173,12 @@ export function isActiveParticipant(room: Room, playerId: string): boolean {
   return false;
 }
 
+/** True when the player whose turn it is — or anyone in the team — is connected. */
+export function isTurnTakerConnected(room: Room, turnId: string): boolean {
+  const memberIds = room.teams[turnId]?.playerIds ?? [turnId];
+  return memberIds.some((id) => room.players[id]?.isConnected);
+}
+
 const STARTING_TOKENS: Record<string, number> = {
   original: 2,
   pro: 5,
@@ -197,19 +203,29 @@ export function activeEntityId(room: Room, playerId: string): string {
 /**
  * Deal starting cards; populate timelines; determine turn order (oldest starting card goes first).
  * The deck is shuffled externally and passed in.
+ * With config.ownerSpectates the owner gets no timeline, tokens or turns.
  */
 export function initRound(
   room: Room,
   config: RoundConfig,
   deck: Card[]
 ): { room: Room; deck: Card[] } {
+  const isWatchingOwner = (id: string) => config.ownerSpectates === true && id === room.ownerId;
+  const teams = config.ownerSpectates
+    ? Object.fromEntries(
+        Object.entries(removePlayerFromTeams(room.teams, room.ownerId)).filter(([, t]) => t.playerIds.length > 0)
+      )
+    : room.teams;
   const clearedRoom: Room = {
     ...room,
+    teams,
+    useTeams: room.useTeams && Object.keys(teams).length > 0,
     players: Object.fromEntries(
-      Object.entries(room.players).map(([id, p]) => [id, { ...p, isSpectator: false }])
+      Object.entries(room.players).map(([id, p]) => [id, { ...p, isSpectator: isWatchingOwner(id) }])
     ),
   };
-  const playerIds = Object.keys(clearedRoom.players);
+  const playerIds = Object.keys(clearedRoom.players).filter((id) => !isWatchingOwner(id));
+  if (playerIds.length === 0) throw new Error('Wenn du nur zuschaust, muss mindestens ein anderer Spieler im Raum sein');
   const remaining = [...deck];
 
   const timelines: Record<string, Timeline> = {};
@@ -223,7 +239,7 @@ export function initRound(
     const sharedCards: Card[] = [];
     for (const playerId of playerIds) {
       const startCard = remaining.shift();
-      if (!startCard) throw new Error('Not enough cards in the deck to deal starting cards');
+      if (!startCard) throw new Error('Zu wenige Karten im Stapel, um Startkarten auszuteilen');
       sharedCards.push(startCard);
       startingCards[playerId] = startCard;
     }
@@ -237,10 +253,10 @@ export function initRound(
     const activeTeamIds = Object.keys(clearedRoom.teams).filter(
       tid => clearedRoom.teams[tid].playerIds.length > 0
     );
-    if (activeTeamIds.length < 2) throw new Error('Need at least 2 teams with players to start');
+    if (activeTeamIds.length < 2) throw new Error('Zum Starten braucht ihr mindestens 2 Teams mit Spielern');
     for (const teamId of activeTeamIds) {
       const startCard = remaining.shift();
-      if (!startCard) throw new Error('Not enough cards in the deck to deal starting cards');
+      if (!startCard) throw new Error('Zu wenige Karten im Stapel, um Startkarten auszuteilen');
       timelines[teamId] = { ownerId: teamId, cards: [startCard] };
       tokens[teamId] = startTokens;
       startingCards[teamId] = startCard;
@@ -268,7 +284,7 @@ export function initRound(
   } else {
     for (const playerId of playerIds) {
       const startCard = remaining.shift();
-      if (!startCard) throw new Error('Not enough cards in the deck to deal starting cards');
+      if (!startCard) throw new Error('Zu wenige Karten im Stapel, um Startkarten auszuteilen');
       timelines[playerId] = { ownerId: playerId, cards: [startCard] };
       tokens[playerId] = startTokens;
       startingCards[playerId] = startCard;
@@ -301,10 +317,16 @@ export function initRound(
   return { room: updatedRoom, deck: remaining };
 }
 
+/** Most cards a single timeline could reach if every remaining card landed on it. */
+export function maxReachableCards(room: Room, deck: Card[]): number {
+  const startCards = Object.values(room.activeRound?.timelines ?? {}).map((t) => t.cards.length);
+  return Math.max(0, ...startCards) + deck.length;
+}
+
 /** Draw the next card for a turn; return hidden version + updated deck */
 export function drawCard(deck: Card[]): { card: Card; hidden: CardHidden; remaining: Card[] } {
   if (deck.length === 0) {
-    throw new Error('Deck is empty');
+    throw new Error('Der Stapel ist leer');
   }
   const [card, ...remaining] = deck;
   const hidden: CardHidden = {
@@ -342,10 +364,10 @@ export function applyPlacement(
   position: number,
   challengeWindowMs: number = DEFAULT_CHALLENGE_WINDOW_MS,
 ): Room {
-  if (!room.activeRound) throw new Error('No active round');
+  if (!room.activeRound) throw new Error('Es läuft keine Runde');
   const currentTurn = room.activeRound.currentTurn;
-  if (!currentTurn) throw new Error('No current turn');
-  if (!isActiveParticipant(room, playerId)) throw new Error('Not your turn');
+  if (!currentTurn) throw new Error('Es ist gerade niemand am Zug');
+  if (!isActiveParticipant(room, playerId)) throw new Error('Du bist nicht dran');
 
   return {
     ...room,
@@ -369,9 +391,9 @@ export function resolveFlip(
   room: Room,
   card: Card
 ): { room: Room; correct: boolean; winnerId?: string } {
-  if (!room.activeRound) throw new Error('No active round');
+  if (!room.activeRound) throw new Error('Es läuft keine Runde');
   const { currentTurn, timelines, tokens, config, turnOrder } = room.activeRound;
-  if (!currentTurn) throw new Error('No current turn');
+  if (!currentTurn) throw new Error('Es ist gerade niemand am Zug');
 
   const playerId = currentTurn.activeId;
   // In team/coop mode activeId is the teamId/'cooperative'; in solo mode it's a playerId
@@ -512,7 +534,7 @@ export function resolveFlip(
  * Returns updated room with phase reset.
  */
 export function advanceTurn(room: Room): Room {
-  if (!room.activeRound) throw new Error('No active round');
+  if (!room.activeRound) throw new Error('Es läuft keine Runde');
   const { turnOrder, turnIndex } = room.activeRound;
   const nextIndex = (turnIndex + 1) % turnOrder.length;
   return {
@@ -527,13 +549,13 @@ export function advanceTurn(room: Room): Room {
 
 /** Spend 1 token to skip; draw next card without placing. Returns updated room (token deducted). */
 export function applySkip(room: Room, playerId: string): Room {
-  if (!room.activeRound) throw new Error('No active round');
+  if (!room.activeRound) throw new Error('Es läuft keine Runde');
   const { tokens, config } = room.activeRound;
-  if (!config.tokensEnabled) throw new Error('Tokens are disabled in this game');
+  if (!config.tokensEnabled) throw new Error('Token sind in diesem Spiel deaktiviert');
 
   const entityId = config.mode === 'cooperative' ? 'cooperative' : playerId;
   const currentTokens = tokens[entityId] ?? 0;
-  if (currentTokens < 1) throw new Error('Not enough tokens to skip');
+  if (currentTokens < 1) throw new Error('Zu wenige Token zum Überspringen');
 
   return {
     ...room,
@@ -549,16 +571,16 @@ export function applySkip(room: Room, playerId: string): Room {
  * The player still places the card themselves; their NEXT turn is auto-skipped.
  */
 export function applyBuy(room: Room, playerId: string): Room {
-  if (!room.activeRound) throw new Error('No active round');
+  if (!room.activeRound) throw new Error('Es läuft keine Runde');
   const { tokens, currentTurn, config } = room.activeRound;
-  if (!config.tokensEnabled) throw new Error('Tokens are disabled in this game');
-  if (!currentTurn) throw new Error('No current turn');
-  if (!isActiveParticipant(room, playerId)) throw new Error('Not your turn');
-  if (currentTurn.phase !== 'place') throw new Error('Can only buy during place phase');
+  if (!config.tokensEnabled) throw new Error('Token sind in diesem Spiel deaktiviert');
+  if (!currentTurn) throw new Error('Es ist gerade niemand am Zug');
+  if (!isActiveParticipant(room, playerId)) throw new Error('Du bist nicht dran');
+  if (currentTurn.phase !== 'place') throw new Error('Kaufen geht nur, solange die Karte noch nicht liegt');
 
   const entityId = config.mode === 'cooperative' ? 'cooperative' : playerId;
   const current = tokens[entityId] ?? 0;
-  if (current < 3) throw new Error('Not enough tokens to buy (need 3)');
+  if (current < 3) throw new Error('Zu wenige Token zum Kaufen (3 nötig)');
 
   const pendingSkips = room.activeRound.pendingSkips ?? [];
   return {
@@ -620,7 +642,7 @@ export function removeFromTurnOrder(room: Room, playerId: string): Room {
 
 /** Award +1 token for correctly naming song (max 5). No-op in pro/expert modes. */
 export function applyNamingBonus(room: Room, playerId: string): Room {
-  if (!room.activeRound) throw new Error('No active round');
+  if (!room.activeRound) throw new Error('Es läuft keine Runde');
   const { tokens, config } = room.activeRound;
   // Pro and expert disable the naming bonus
   if (!config.tokensEnabled || config.mode === 'pro' || config.mode === 'expert') return room;

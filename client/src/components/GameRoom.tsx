@@ -1,12 +1,12 @@
-import { useRef, useEffect, useState, useMemo } from 'react';
+import { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import {
   CARDS_TO_WIN_DEFAULT,
-  CARDS_TO_WIN_MAX,
   CARDS_TO_WIN_MIN,
   CHALLENGE_WINDOW_MS,
   FLIP_REVEAL_DISPLAY_MS,
 } from '../../../shared/constants';
-import type { Room, Card, CardHidden, GameMode, Player, Team } from '../../../shared/types';
+import type { Room, Card, CardHidden, GameMode, Player, Team, YearImportResult } from '../../../shared/types';
+import InviteModal from './InviteModal';
 import TrackPreviewModal from './TrackPreviewModal';
 import { PlaylistAutocomplete } from './PlaylistAutocomplete';
 import { TimelineView } from './TimelineView';
@@ -116,13 +116,13 @@ function PlayerList({
         </div>
         <div className="player-info">
           <div className="player-name">
-            {isMe ? 'You' : p.displayName}
-            {isActive && <span className="player-turn-badge">TURN</span>}
+            {isMe ? 'Du' : p.displayName}
+            {isActive && <span className="player-turn-badge">DRAN</span>}
             {!p.isConnected && (
               <span className="player-disconnected-badge">⚡ offline</span>
             )}
           </div>
-          <div className="player-score">{cardCount} card{cardCount !== 1 ? 's' : ''}</div>
+          <div className="player-score">{cardCount} {cardCount === 1 ? 'Karte' : 'Karten'}</div>
           <div className="player-token-dots">
             {Array.from({ length: 5 }, (_, i) => (
               <div key={i} className={`token-dot${i >= tokens ? ' empty' : ''}`} />
@@ -146,13 +146,13 @@ function PlayerList({
         >
           <div className="sidebar-turn-status-main">
             <div className="sidebar-turn-who">
-              {isMyTurn ? 'your turn' : `${activeTurnLabel}'s turn`}
+              {isMyTurn ? 'Du bist dran' : `${activeTurnLabel} ist dran`}
             </div>
           </div>
         </div>
       )}
 
-      <div className="panel-title">Players</div>
+      <div className="panel-title">Spieler</div>
 
       {hasTeams ? (
         <>
@@ -175,7 +175,7 @@ function PlayerList({
             );
             return unteamedPlayers.length > 0 ? (
               <div>
-                <div className="player-team-header">No team</div>
+                <div className="player-team-header">Ohne Team</div>
                 {unteamedPlayers.map(p => renderPlayer(p))}
               </div>
             ) : null;
@@ -187,13 +187,13 @@ function PlayerList({
 
       {round && (
         <div className="round-info">
-          <div className="panel-title">Round</div>
+          <div className="panel-title">Runde</div>
           <div className="round-info-row">
-            Mode: <span className="round-info-val">{round.config.mode}</span><br />
-            Deck: <span className="round-info-val" style={{
+            Modus: <span className="round-info-val">{modeLabel(round.config.mode)}</span><br />
+            Stapel: <span className="round-info-val" style={{
               color: round.deckRemaining <= 3 ? '#ef4444' : round.deckRemaining <= 10 ? '#fbbf24' : undefined
-            }}>{round.deckRemaining} left</span><br />
-            Target: <span className="round-info-val-green">{round.config.cardsToWin} cards</span>
+            }}>{round.deckRemaining} übrig</span><br />
+            Ziel: <span className="round-info-val-green">{round.config.cardsToWin} {round.config.cardsToWin === 1 ? 'Karte' : 'Karten'}</span>
           </div>
         </div>
       )}
@@ -332,12 +332,12 @@ function AudioPlayer({
   }, [previewUrl, streamUrl, playAt, currentCard?.trackId]);
 
   const statusMessage = (() => {
-    if (playbackStatus === 'resolving') return 'Loading preview…';
-    if (playbackStatus === 'unavailable') return 'Preview unavailable for this track.';
+    if (playbackStatus === 'resolving') return 'Hörprobe wird geladen…';
+    if (playbackStatus === 'unavailable') return 'Für diesen Song gibt es keine Hörprobe.';
     if (playbackStatus === 'playing') {
-      return isActivePlayer ? 'Song is playing…' : 'Song is playing for all…';
+      return isActivePlayer ? 'Song läuft…' : 'Song läuft für alle…';
     }
-    return isActivePlayer ? 'Starting preview…' : 'Starting preview for all…';
+    return isActivePlayer ? 'Hörprobe startet…' : 'Hörprobe startet für alle…';
   })();
 
   const showDetails = isFlipped && revealedCard;
@@ -354,7 +354,7 @@ function AudioPlayer({
         <div className="album-art-wrap">
           {albumArt ? (
             <>
-              <img src={albumArt} alt="Album art" />
+              <img src={albumArt} alt="Albumcover" />
               {!isFlipped && <div className="album-art-blur">🎵</div>}
             </>
           ) : (
@@ -365,10 +365,10 @@ function AudioPlayer({
         <div className="song-info">
           <div className="song-label">
             {isFlipped
-              ? 'REVEALED'
+              ? 'AUFGEDECKT'
               : isActivePlayer
-                ? 'NOW PLAYING — PLACE THIS CARD'
-                : 'NOW PLAYING'}
+                ? 'JETZT LÄUFT — ORDNE DIESE KARTE EIN'
+                : 'JETZT LÄUFT'}
           </div>
           {showDetails && revealedCard ? (
             <>
@@ -387,7 +387,7 @@ function AudioPlayer({
 
         {playbackStatus === 'playing' && (
           <div className="song-timer-wrap">
-            <div className="song-timer-label">TIME LEFT</div>
+            <div className="song-timer-label">RESTZEIT</div>
             <div className="song-timer">
               0:{String(Math.ceil(timeLeft)).padStart(2, '0')}
             </div>
@@ -429,7 +429,7 @@ function ChallengeBar({ deadline }: ChallengeBarProps) {
   return (
     <div className="challenge-timer-box challenge-timer-box--compact" aria-live="polite">
       <div className="challenge-timer-count">{seconds}s</div>
-      <div className="challenge-timer-label">Challenge window</div>
+      <div className="challenge-timer-label">Zeit zum Anzweifeln</div>
     </div>
   );
 }
@@ -458,23 +458,23 @@ function WinScreen({ winnerId, room, sessionId, onBackToLobby, onLeave, onEndGam
   let title: string;
   let subtitle: string;
   if (isCoopWin) {
-    title = 'Team Wins!';
-    subtitle = `You reached ${cardsToWin} cards together!`;
+    title = 'Team gewinnt!';
+    subtitle = `Ihr habt zusammen ${cardCountLabel(cardsToWin)} erreicht!`;
   } else if (isCoopLoss) {
-    title = 'Team Lost';
-    subtitle = 'The shared token pool ran out.';
+    title = 'Team verliert';
+    subtitle = 'Eure gemeinsamen Token sind aufgebraucht.';
   } else if (winnerTeam) {
-    title = isMyTeam ? 'Your Team Wins!' : `${winnerTeam.name} Wins!`;
-    subtitle = `${winnerTeam.name} reached ${cardsToWin} cards first.`;
+    title = isMyTeam ? 'Dein Team gewinnt!' : `${winnerTeam.name} gewinnt!`;
+    subtitle = `${winnerTeam.name} hat zuerst ${cardCountLabel(cardsToWin)} erreicht.`;
   } else if (isMe) {
-    title = 'You Win!';
-    subtitle = 'You built the perfect timeline!';
+    title = 'Du gewinnst!';
+    subtitle = 'Du hast den perfekten Zeitstrahl gebaut!';
   } else if (winner) {
-    title = `${winner.displayName} Wins!`;
-    subtitle = `${winner.displayName} reached ${cardsToWin} cards first.`;
+    title = `${winner.displayName} gewinnt!`;
+    subtitle = `${winner.displayName} hat zuerst ${cardCountLabel(cardsToWin)} erreicht.`;
   } else {
-    title = 'Game Over!';
-    subtitle = 'The deck ran out.';
+    title = 'Spiel vorbei!';
+    subtitle = 'Der Stapel ist leer.';
   }
 
   const isOwner = room.ownerId === sessionId;
@@ -489,17 +489,17 @@ function WinScreen({ winnerId, room, sessionId, onBackToLobby, onLeave, onEndGam
       {/* Round history */}
       {room.roundHistory.length > 0 && (
         <div className="win-history">
-          <div className="win-history-title">Round History</div>
+          <div className="win-history-title">Bisherige Runden</div>
           {room.roundHistory.map((r, i) => {
             const rWinner = r.winnerId && room.players[r.winnerId]
               ? room.players[r.winnerId].displayName
               : r.winnerId === 'cooperative' ? 'Team' : r.winnerId && room.teams[r.winnerId]
                 ? room.teams[r.winnerId].name
-                : 'No winner';
+                : 'Kein Gewinner';
             return (
               <div key={i} className="win-history-row">
-                <span className="win-history-round">Round {r.roundNumber}</span>
-                <span className="win-history-mode">{r.mode}</span>
+                <span className="win-history-round">Runde {r.roundNumber}</span>
+                <span className="win-history-mode">{modeLabel(r.mode)}</span>
                 <span className="win-history-winner">{rWinner}</span>
               </div>
             );
@@ -509,14 +509,14 @@ function WinScreen({ winnerId, room, sessionId, onBackToLobby, onLeave, onEndGam
 
       <div className="win-actions">
         <button className="win-play-again" onClick={onBackToLobby}>
-          {isOwner ? '⊕ Back to Lobby' : '← Back to Lobby'}
+          {isOwner ? '⊕ Zurück zur Lobby' : '← Zurück zur Lobby'}
         </button>
         <button className="win-leave" onClick={onLeave}>
-          Leave Room
+          Raum verlassen
         </button>
         {isOwner && (
           <button className="win-end-game" onClick={onEndGame}>
-            ✕ End Game
+            ✕ Spiel beenden
           </button>
         )}
       </div>
@@ -527,16 +527,24 @@ function WinScreen({ winnerId, room, sessionId, onBackToLobby, onLeave, onEndGam
 // ── Lobby screen ──────────────────────────────────────────────────────────────
 
 const MODES: { value: GameMode; label: string; desc: string }[] = [
-  { value: 'original', label: 'Original', desc: '2 starting tokens, naming bonus on' },
-  { value: 'pro',      label: 'Pro',      desc: '5 starting tokens, no naming bonus' },
-  { value: 'expert',   label: 'Expert',   desc: '3 starting tokens, no naming bonus' },
-  { value: 'cooperative', label: 'Cooperative', desc: 'Shared timeline & tokens, reach target together' },
+  { value: 'original', label: 'Original', desc: '2 Start-Token, Bonus fürs Erraten des Songs' },
+  { value: 'pro',      label: 'Pro',      desc: '5 Start-Token, kein Bonus fürs Erraten' },
+  { value: 'expert',   label: 'Experte',  desc: '3 Start-Token, kein Bonus fürs Erraten' },
+  { value: 'cooperative', label: 'Kooperativ', desc: 'Gemeinsamer Zeitstrahl und Token, Ziel zusammen erreichen' },
 ];
+
+function modeLabel(mode: GameMode): string {
+  return MODES.find((m) => m.value === mode)?.label ?? mode;
+}
+
+function cardCountLabel(count: number): string {
+  return `${count} ${count === 1 ? 'Karte' : 'Karten'}`;
+}
 
 interface LobbyScreenProps {
   room: Room;
   sessionId: string;
-  onStartRound: (mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean) => void;
+  onStartRound: (mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean, ownerSpectates?: boolean) => void;
   onCreateTeam: (name: string) => void;
   onJoinTeam: (teamId: string) => void;
   onLeaveTeam: () => void;
@@ -546,15 +554,23 @@ interface LobbyScreenProps {
   onClearPlaylistPreview: () => void;
   playlistPreviewCards: Card[] | null;
   playlistPreviewLoading: boolean;
+  onImportReleaseYears: (csv: string) => void;
+  yearImportResult: YearImportResult | null;
 }
 
-function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, onLeaveTeam, onLeave, socketError, onPreviewPlaylist, onClearPlaylistPreview, playlistPreviewCards, playlistPreviewLoading }: LobbyScreenProps) {
+function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, onLeaveTeam, onLeave, socketError, onPreviewPlaylist, onClearPlaylistPreview, playlistPreviewCards, playlistPreviewLoading, onImportReleaseYears, yearImportResult }: LobbyScreenProps) {
   const isOwner = room.ownerId === sessionId;
   const players = Object.values(room.players);
   const [playlistLabel, setPlaylistLabel] = useState('');
   const [mode, setMode] = useState<GameMode>('original');
-  const [cardsToWin, setCardsToWin] = useState(CARDS_TO_WIN_DEFAULT);
+  // Kept as text so the field can be cleared while typing
+  const [cardsToWinText, setCardsToWinText] = useState(
+    String(room.activeRound?.config.cardsToWin ?? CARDS_TO_WIN_DEFAULT),
+  );
+  const cardsToWin = Number(cardsToWinText);
+  const cardsToWinValid = Number.isSafeInteger(cardsToWin) && cardsToWin >= CARDS_TO_WIN_MIN;
   const [tokensEnabled, setTokensEnabled] = useState(true);
+  const [ownerSpectates, setOwnerSpectates] = useState(room.activeRound?.config.ownerSpectates ?? false);
   const [starting, setStarting] = useState(false);
   const [newTeamName, setNewTeamName] = useState('');
 
@@ -564,10 +580,11 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
 
   const myTeam = Object.values(room.teams).find(t => t.playerIds.includes(sessionId));
   const teams = Object.values(room.teams);
+  const needsPlayers = ownerSpectates && !players.some(p => p.id !== room.ownerId && p.isConnected);
 
   function handleStart() {
     setStarting(true);
-    onStartRound(mode, playlistLabel.trim() || undefined, cardsToWin, tokensEnabled);
+    onStartRound(mode, playlistLabel.trim() || undefined, cardsToWin, tokensEnabled, ownerSpectates);
   }
 
   function handleCreateTeam() {
@@ -615,7 +632,7 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
               onClick={() => onPreviewPlaylist(playlistLabel.trim())}
               data-testid="preview-tracks-btn"
             >
-              {playlistPreviewLoading ? '…' : '🔍 Preview'}
+              {playlistPreviewLoading ? '…' : '🔍 Vorschau'}
             </button>
           </div>
 
@@ -623,11 +640,14 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
             <TrackPreviewModal
               cards={playlistPreviewCards}
               onClose={onClearPlaylistPreview}
+              onImportYears={onImportReleaseYears}
+              importResult={yearImportResult}
+              importError={socketError ?? null}
             />
           )}
 
           <div className="lobby-config-section">
-            <div className="lobby-config-label">Game Mode</div>
+            <div className="lobby-config-label">Spielmodus</div>
             <div className="lobby-mode-grid" data-testid="mode-selector">
               {MODES.map(m => (
                 <label
@@ -651,31 +671,25 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
 
             <div className="lobby-config-row">
               <label className="lobby-config-label" htmlFor="cards-to-win">
-                Cards to Win
+                Karten zum Sieg
               </label>
               <input
                 id="cards-to-win"
-                className="form-input"
+                className={`form-input${cardsToWinValid ? '' : ' err'}`}
                 type="number"
+                inputMode="numeric"
                 min={CARDS_TO_WIN_MIN}
-                max={CARDS_TO_WIN_MAX}
-                value={cardsToWin}
-                onChange={e =>
-                  setCardsToWin(
-                    Math.max(
-                      CARDS_TO_WIN_MIN,
-                      Math.min(CARDS_TO_WIN_MAX, Number(e.target.value)),
-                    ),
-                  )
-                }
+                step={1}
+                value={cardsToWinText}
+                onChange={e => setCardsToWinText(e.target.value)}
                 data-testid="cards-to-win-input"
-                style={{ width: 72 }}
+                style={{ width: 96 }}
               />
             </div>
 
             <div className="lobby-config-row">
               <label className="lobby-config-label" htmlFor="tokens-enabled">
-                Tokens Enabled
+                Token aktiviert
               </label>
               <input
                 id="tokens-enabled"
@@ -685,6 +699,26 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
                 data-testid="tokens-enabled-toggle"
               />
             </div>
+
+            <div className="lobby-config-row">
+              <label className="lobby-config-label" htmlFor="owner-spectates">
+                Ich schaue nur zu
+              </label>
+              <input
+                id="owner-spectates"
+                type="checkbox"
+                checked={ownerSpectates}
+                onChange={e => setOwnerSpectates(e.target.checked)}
+                data-testid="owner-spectates-toggle"
+              />
+            </div>
+            {ownerSpectates && (
+              <div className="lobby-config-hint" data-testid="owner-spectates-hint">
+                {needsPlayers
+                  ? 'Es fehlt noch mindestens ein Mitspieler. Lass ihn oben den QR-Code scannen.'
+                  : 'Dieser Bildschirm zeigt das Spiel, die anderen spielen auf ihren Geräten.'}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -713,7 +747,7 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
                       onClick={() => onJoinTeam(team.id)}
                       data-testid="join-team-btn"
                     >
-                      Join
+                      Beitreten
                     </button>
                   ) : (
                     <button
@@ -721,7 +755,7 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
                       onClick={onLeaveTeam}
                       data-testid="leave-team-btn"
                     >
-                      Leave
+                      Verlassen
                     </button>
                   )}
                 </div>
@@ -734,7 +768,7 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
           <input
             className="form-input"
             type="text"
-            placeholder="New team name…"
+            placeholder="Neuer Teamname…"
             maxLength={20}
             value={newTeamName}
             onChange={e => setNewTeamName(e.target.value)}
@@ -748,7 +782,7 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
             onClick={handleCreateTeam}
             data-testid="create-team-btn"
           >
-            + Create
+            + Erstellen
           </button>
         </div>
       </div>
@@ -760,20 +794,20 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
       {isOwner ? (
         <button
           className="lobby-start-btn"
-          disabled={players.length < 1 || starting}
+          disabled={players.length < 1 || starting || needsPlayers || !cardsToWinValid}
           onClick={handleStart}
           data-testid="start-round-btn"
         >
-          {starting ? 'Starting…' : '▶ Start Round'}
+          {starting ? 'Startet…' : '▶ Runde starten'}
         </button>
       ) : (
         <div className="lobby-waiting">
-          Waiting for {room.players[room.ownerId]?.displayName ?? 'host'} to start...
+          Warten, bis {room.players[room.ownerId]?.displayName ?? 'der Host'} startet...
         </div>
       )}
 
       <button className="lobby-leave-btn" onClick={onLeave} data-testid="leave-btn">
-        ← Leave Room
+        ← Raum verlassen
       </button>
     </div>
   );
@@ -788,7 +822,7 @@ interface TokenPanelProps {
 function TokenPanel({ myTokens }: TokenPanelProps) {
   return (
     <div className="token-panel-header">
-      <span className="token-panel-label">YOUR TOKENS</span>
+      <span className="token-panel-label">DEINE TOKEN</span>
       <div className="token-row">
         {Array.from({ length: 5 }, (_, i) => (
           <div key={i} className={`token-circle${i >= myTokens ? ' empty' : ''}`}>
@@ -804,6 +838,7 @@ function TokenPanel({ myTokens }: TokenPanelProps) {
 
 export interface GameRoomProps {
   room: Room;
+  createdRoom: boolean;
   currentCard: CardHidden | null;
   activePlayerId: string | null;
   previewUrl: string | null;
@@ -821,7 +856,7 @@ export interface GameRoomProps {
   myTokens: number;
   sessionId: string;
   socketError?: string | null;
-  onStartRound: (mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean) => void;
+  onStartRound: (mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean, ownerSpectates?: boolean) => void;
   onPlaceCard: (position: number) => void;
   onChallengeCard: () => void;
   onSkipCard: () => void;
@@ -837,10 +872,13 @@ export interface GameRoomProps {
   onClearPlaylistPreview: () => void;
   playlistPreviewCards: Card[] | null;
   playlistPreviewLoading: boolean;
+  onImportReleaseYears: (csv: string) => void;
+  yearImportResult: YearImportResult | null;
 }
 
 export default function GameRoom({
   room,
+  createdRoom,
   currentCard,
   activePlayerId,
   previewUrl,
@@ -867,7 +905,12 @@ export default function GameRoom({
   onClearPlaylistPreview,
   playlistPreviewCards,
   playlistPreviewLoading,
+  onImportReleaseYears,
+  yearImportResult,
 }: GameRoomProps) {
+  // The invite pops up once for whoever just created the room
+  const [showInvite, setShowInvite] = useState(createdRoom);
+  const closeInvite = useCallback(() => setShowInvite(false), []);
   const [selectedPosition, setSelectedPosition] = useState<number | null>(null);
   const [showFlipResult, setShowFlipResult] = useState(false);
   const [flipRevealSnapshot, setFlipRevealSnapshot] = useState<{
@@ -918,10 +961,10 @@ export default function GameRoom({
 
   const activeName = activePlayerDisplayName(room, resolvedActivePlayerId);
   const mainTimelineLabel = watchingOther
-    ? `${activeName.toUpperCase()}'S TIMELINE — watch where they place`
+    ? `ZEITSTRAHL VON ${activeName.toUpperCase()} — schau, wo die Karte landet`
     : isActivePlayer
-      ? 'YOUR TIMELINE — Drag the card into a gap, or click a gap'
-      : 'TIMELINE';
+      ? 'DEIN ZEITSTRAHL — Zieh die Karte in eine Lücke oder klick eine Lücke an'
+      : 'ZEITSTRAHL';
   const mainCards = watchingOther ? activeCards : myCards;
   const mainTimelineEntityId = watchingOther ? activeEntityId : timelineKey;
   const flipReveal =
@@ -939,6 +982,10 @@ export default function GameRoom({
     () => renderGameLog(round?.gameLog),
     [round?.gameLog],
   );
+
+  useEffect(() => {
+    if (room.status === 'round_active') closeInvite();
+  }, [room.status, closeInvite]);
 
   // Reset challenge flag when a new place phase starts
   useEffect(() => {
@@ -998,21 +1045,21 @@ export default function GameRoom({
       <div className="win-screen">
         <div className="scanlines" />
         <div className="win-trophy">🎮</div>
-        <div className="win-title">Game Over</div>
-        <div className="win-subtitle">Thanks for playing!</div>
+        <div className="win-title">Spiel vorbei</div>
+        <div className="win-subtitle">Danke fürs Mitspielen!</div>
         {room.roundHistory.length > 0 && (
           <div className="win-history">
-            <div className="win-history-title">Round History</div>
+            <div className="win-history-title">Bisherige Runden</div>
             {room.roundHistory.map((r, i) => {
               const rWinner = r.winnerId && room.players[r.winnerId]
                 ? room.players[r.winnerId].displayName
                 : r.winnerId === 'cooperative' ? 'Team'
                 : r.winnerId && room.teams[r.winnerId] ? room.teams[r.winnerId].name
-                : 'No winner';
+                : 'Kein Gewinner';
               return (
                 <div key={i} className="win-history-row">
-                  <span className="win-history-round">Round {r.roundNumber}</span>
-                  <span className="win-history-mode">{r.mode}</span>
+                  <span className="win-history-round">Runde {r.roundNumber}</span>
+                  <span className="win-history-mode">{modeLabel(r.mode)}</span>
                   <span className="win-history-winner">{rWinner}</span>
                 </div>
               );
@@ -1020,7 +1067,7 @@ export default function GameRoom({
           </div>
         )}
         <div className="win-actions">
-          <button className="win-leave" onClick={onLeave}>← Leave</button>
+          <button className="win-leave" onClick={onLeave}>← Verlassen</button>
         </div>
       </div>
     );
@@ -1047,11 +1094,17 @@ export default function GameRoom({
         <div className="scanlines" />
         <header className="game-header">
           <HitsterLogo />
-          <div className="room-code-badge">ROOM: {room.code}</div>
-          <button type="button" className="header-leave-btn" onClick={onLeave} data-testid="leave-btn">
-            Leave
-          </button>
+          <div className="room-code-badge">RAUM: {room.code}</div>
+          <div className="game-header-actions">
+            <button type="button" className="header-invite-btn" onClick={() => setShowInvite(true)} data-testid="invite-btn">
+              QR-Code
+            </button>
+            <button type="button" className="header-leave-btn" onClick={onLeave} data-testid="leave-btn">
+              Verlassen
+            </button>
+          </div>
         </header>
+        {showInvite && <InviteModal roomCode={room.code} onClose={closeInvite} />}
         <LobbyScreen
           room={room}
           sessionId={sessionId}
@@ -1065,6 +1118,8 @@ export default function GameRoom({
           onClearPlaylistPreview={onClearPlaylistPreview}
           playlistPreviewCards={playlistPreviewCards}
           playlistPreviewLoading={playlistPreviewLoading}
+          onImportReleaseYears={onImportReleaseYears}
+          yearImportResult={yearImportResult}
         />
       </div>
     );
@@ -1081,11 +1136,11 @@ export default function GameRoom({
       {/* Header */}
       <header className="game-header">
         <HitsterLogo />
-        <div className="room-code-badge">ROOM: {room.code}</div>
+        <div className="room-code-badge">RAUM: {room.code}</div>
         <div className="game-header-actions">
           {!isSpectator && <TokenPanel myTokens={myTokens} />}
           <button type="button" className="header-leave-btn" onClick={onLeave} data-testid="leave-btn">
-            Leave
+            Verlassen
           </button>
         </div>
       </header>
@@ -1108,10 +1163,12 @@ export default function GameRoom({
                 <span className="spectator-banner__icon" aria-hidden>
                   👁
                 </span>
-                Spectator mode
+                Zuschauermodus
               </div>
               <p className="spectator-banner__hint">
-                You&apos;re watching this round. You&apos;ll play when the next round starts.
+                {round?.config.ownerSpectates && room.ownerId === sessionId
+                  ? 'Dieser Bildschirm zeigt das Spiel. Gespielt wird auf den anderen Geräten.'
+                  : 'Du schaust in dieser Runde zu. Ab der nächsten Runde spielst du mit.'}
               </p>
             </div>
           )}
@@ -1127,7 +1184,7 @@ export default function GameRoom({
 
           {isCooperative && round && (round.tokens['cooperative'] ?? 0) <= 2 && (
             <div className="coop-token-warning">
-              ⚠ Only {round.tokens['cooperative'] ?? 0} shared token{(round.tokens['cooperative'] ?? 0) !== 1 ? 's' : ''} left!
+              ⚠ Nur noch {round.tokens['cooperative'] ?? 0} {round.tokens['cooperative'] === 1 ? 'gemeinsamer' : 'gemeinsame'} Token übrig!
             </div>
           )}
 
@@ -1160,7 +1217,7 @@ export default function GameRoom({
               <TimelineView
                 cards={myCards}
                 pendingCard={null}
-                label="YOUR TIMELINE — not your turn"
+                label="DEIN ZEITSTRAHL — du bist nicht dran"
                 readOnly
                 placedPosition={null}
                 selectedPosition={null}
@@ -1179,7 +1236,7 @@ export default function GameRoom({
                 disabled={selectedPosition === null}
                 onClick={handleConfirmPlace}
               >
-                CONFIRM PLACE
+                PLATZ BESTÄTIGEN
               </button>
             )}
 
@@ -1190,7 +1247,7 @@ export default function GameRoom({
                 disabled={myTokens < 1}
                 onClick={onSkipCard}
               >
-                SKIP (1🪙)
+                ÜBERSPRINGEN (1🪙)
               </button>
             )}
 
@@ -1200,9 +1257,9 @@ export default function GameRoom({
                 data-testid="buy-btn"
                 disabled={myTokens < 3}
                 onClick={onBuyCard}
-                title="Spend 3 tokens to place without hearing — your next turn will be skipped"
+                title="Gib 3 Token aus, um ohne Anhören zu platzieren — dafür setzt du beim nächsten Zug aus"
               >
-                BUY (3🪙)
+                KAUFEN (3🪙)
               </button>
             )}
 
@@ -1211,7 +1268,7 @@ export default function GameRoom({
 
         {/* RIGHT: Game log + challenge timer */}
         <div className="right-side-panel">
-          <div className="panel-title">Game Log</div>
+          <div className="panel-title">Spielverlauf</div>
 
           {isInChallengePhase && !isCooperative && !isSpectator && (
             <ChallengeBar deadline={challengeDeadline} />
@@ -1226,7 +1283,7 @@ export default function GameRoom({
               />
             ))}
             {logEntries.length === 0 && (
-              <div style={{ color: '#374151', fontSize: 12 }}>Game log will appear here.</div>
+              <div style={{ color: '#374151', fontSize: 12 }}>Hier erscheint der Spielverlauf.</div>
             )}
           </div>
 
@@ -1235,14 +1292,14 @@ export default function GameRoom({
             <div style={{ marginTop: 24 }}>
               <div className="panel-title">
                 {round?.config.mode === 'pro' || round?.config.mode === 'expert'
-                  ? 'Name the Song (required to score)'
-                  : 'Name the Song (+1🪙)'}
+                  ? 'Song erraten (nötig zum Punkten)'
+                  : 'Song erraten (+1🪙)'}
               </div>
               <div className="name-song-form">
                 <input
                   className="name-song-input"
                   data-testid="name-song-title"
-                  placeholder="Title"
+                  placeholder="Titel"
                   value={nameSongTitle}
                   onChange={e => setNameSongTitle(e.target.value)}
                 />
@@ -1251,7 +1308,7 @@ export default function GameRoom({
                 <input
                   className="name-song-input"
                   data-testid="name-song-artist"
-                  placeholder="Artist"
+                  placeholder="Interpret"
                   value={nameSongArtist}
                   onChange={e => setNameSongArtist(e.target.value)}
                 />
@@ -1262,7 +1319,7 @@ export default function GameRoom({
                     className="name-song-input"
                     data-testid="name-song-year"
                     type="number"
-                    placeholder="Year"
+                    placeholder="Jahr"
                     value={nameSongYear}
                     onChange={e => setNameSongYear(e.target.value)}
                   />
@@ -1285,7 +1342,7 @@ export default function GameRoom({
                     setNameSongYear('');
                   }}
                 >
-                  Submit
+                  Absenden
                 </button>
               </div>
             </div>

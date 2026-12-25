@@ -12,14 +12,13 @@ _What the system does from a player's perspective. No technical detail._
 ---
 
 ### 1.1 Player Onboarding
-- A player opens the game URL and enters their **email address** (required) and optionally a **display name**.
-- The **display name** is shown to other players. If omitted, the local part of the email address is used as the fallback display name (e.g. `alex` from `alex@example.com`).
-- Email is used to identify a player across reconnects and sessions. It is **never shown to other players**.
+- A player opens the game URL and enters a **display name** (required, max 24 characters). No email address or account is needed.
+- The **display name** is shown to other players.
 - After completing the form, the player can either:
   - **Create a room** (becoming the room owner), or
   - **Join a room** by entering a 4-character room code, or
   - **Click directly into an existing room** shown in the room browser (see §1.1.1).
-- If the page is loaded with a `?room=XXXX` query parameter (e.g. from a shared invite link), the join form should be pre-filled with that code automatically. _(not yet implemented)_
+- If the page is loaded with a `?room=XXXX` query parameter (scanned QR code or shared invite link), the player only enters a name and joins that room with one button. If the room no longer exists, the page says so.
 
 #### 1.1.1 Room Browser
 - The entry page displays a live list of all **active rooms** on the server (lobby or in-progress).
@@ -29,14 +28,14 @@ _What the system does from a player's perspective. No technical detail._
   - **Participants**: player count and leader name
   - **Round status**: lobby waiting, or current round number
   - **Progress**: for in-progress rounds, the leading player/team's card count and the target (e.g. "Mike — 4 / 6 cards")
-- Clicking a room card pre-fills the join code. The player still needs to have entered a valid email before joining.
+- Clicking a room card pre-fills the join code. The player still needs to have entered a name before joining.
 - Rooms in **LOBBY** state can be joined freely.
 - Rooms in **ROUND_ACTIVE** state can be joined as a **spectator**: watch the active timeline and game log, but no placement, tokens, or challenges until the next round.
 - Rooms in **GAME_OVER** state are shown greyed-out and cannot be joined.
 - The room list auto-refreshes every **2 seconds**.
 
 ### 1.2 Rooms
-- Each room has a unique **room code** and a shareable **invite link** (copies `?room=XXXX` URL to clipboard from the lobby).
+- Each room has a unique **room code** and a shareable **invite link** (`?room=XXXX`). The link is shown as a **QR code** that pops up when a room is created and can be reopened from the lobby header by any player.
 - The owner sets a **topic / description** for the room (e.g. "90s Night", "Office Party").
 - Multiple game rounds can be played within the same room without players having to rejoin.
 - Players can join a room at any point while it is in the **lobby** state (before a round starts).
@@ -59,7 +58,19 @@ Before each round, the room owner sets:
 | Song source | Spotify playlist URL or genre/theme | — |
 | Game mode | Original / Pro / Expert / Cooperative | Original |
 | Tokens enabled | Yes / No | Yes |
-| Cards needed to win | 1–6 | 6 |
+| Cards needed to win | Any whole number from 1 | 6 |
+| Owner only watches | Yes / No | No |
+
+With **owner only watches**, the owner's device is a shared screen: it shows the active timeline and the game log but gets no cards, tokens, or turns. At least one other player is required.
+
+For a high **card target**, more songs are loaded (up to 1000 from a playlist, 300 otherwise). If the target cannot be reached with the available songs, the round does not start and the owner sees the highest possible number.
+
+#### Correcting release years
+Spotify often reports the year of a remaster or compilation instead of the original release. In the track preview, the room owner can:
+- **Export** the loaded tracks as CSV (`track_id`, `titel`, `interpret`, `erscheinungsjahr`).
+- **Upload** the edited CSV. Rows are matched by `track_id`; only `erscheinungsjahr` is read (or `release_year` from older exports), as a year or a full date. Invalid rows are skipped and reported.
+
+Corrections apply to every later round in that room and are lost when the room is deleted.
 
 ### 1.5 Gameplay — Hitster Rules (Digital)
 
@@ -138,8 +149,8 @@ Each turn has three phases:
 - All game state is server-side and broadcast via WebSocket. Clients are stateless renderers.
 
 ### 2.6 No Authentication
-- Players are identified by email + session ID (UUID in `sessionStorage`).
-- Display name is the player's chosen name, or the email local part if omitted.
+- Players are identified by session ID (UUID in `sessionStorage`).
+- Display name is the player's chosen name (required).
 - Room ownership is tied to the creator's session ID.
 
 ---
@@ -198,11 +209,11 @@ LOBBY → ROUND_ACTIVE → ROUND_ENDED → LOBBY (next round)
 | 3 | Challenge window | 3 seconds after placement (`CHALLENGE_WINDOW_MS`). |
 | 8 | Unrevealed track privacy | Only the active player sees blurred album art; others hear audio without title/artist/year until flip. |
 | 9 | Flip reveal pacing | Client shows result for 2s (`FLIP_REVEAL_DISPLAY_MS`); server delays next turn by the same interval. |
-| 10 | Spectators | Mid-round joiners are spectators until the next round; no challenge UI. |
+| 10 | Spectators | Mid-round joiners are spectators until the next round; the owner can choose to watch a round (`ownerSpectates`). No challenge UI. |
 | 11 | Server game log | `activeRound.gameLog` appended on server; clients render for all (including late joiners). |
 | 12 | Empty room cleanup | Delete room when all participants offline (~60s grace; 5s in test mode). |
 | 4 | Deck exhaustion | Most cards wins; tiebreaker = highest avg release year. |
-| 5 | Player disconnection | 15s auto-skip; removed from turn order after 2 consecutive missed turns. Disconnected players show an offline badge. |
+| 5 | Player disconnection | 15s auto-skip; removed from turn order after 2 consecutive missed turns. Disconnected players show an offline badge. Clients rejoin automatically when the connection returns, and a turn on hold resumes. |
 | 6 | Room size | Max 12 players or 6 teams. |
 | 7 | Poll interval | Room browser refreshes every 2s. |
 
@@ -293,8 +304,7 @@ CLI flags: `--room XXXX`, `--count N`, `--mode <mode>`, `--genre <label>`.
 
 | # | Feature | Section |
 |---|---|---|
-| 1 | `?room=XXXX` URL param auto-fills join code on page load | §1.1 |
-| 2 | Null-preview track count shown in lobby UI (server logs it only) | §1.7 |
+| 1 | Null-preview track count shown in lobby UI (server logs it only) | §1.7 |
 
 ---
 
