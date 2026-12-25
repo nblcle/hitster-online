@@ -243,6 +243,92 @@ describe('resolveFlip', () => {
 });
 
 // ---------------------------------------------------------------------------
+// resolveFlip — challenges, with and without challengePenalty
+// ---------------------------------------------------------------------------
+
+describe('resolveFlip — challenges', () => {
+  const timeline = [makeCard('c1', 1990), makeCard('c2', 2010)];
+  const wrongCard = makeCard('new', 2020); // position 1 needs 1990–2010
+  const rightCard = makeCard('new', 2000);
+
+  function challengedRoom(card: Card, config: Partial<RoundConfig>, challengerIds = ['player2']): Room {
+    const room = makeRoomWithTurn(timeline, card, 1);
+    const round = room.activeRound!;
+    return {
+      ...room,
+      activeRound: {
+        ...round,
+        config: { ...round.config, ...config },
+        tokens: { player1: 2, player2: 2, player3: 2 },
+        currentTurn: { ...round.currentTurn!, challenges: challengerIds.map((challengerId) => ({ challengerId })) },
+      },
+    };
+  }
+
+  it('default: a correct challenge steals the card and costs no tokens', () => {
+    const round = resolveFlip(challengedRoom(wrongCard, {}), wrongCard).room.activeRound!;
+    expect(round.timelines['player2'].cards.map((c) => c.trackId)).toContain('new');
+    expect(round.tokens).toEqual({ player1: 2, player2: 2, player3: 2 });
+  });
+
+  it('penalty: a correct challenge costs the placer 1 token and discards the card', () => {
+    const round = resolveFlip(challengedRoom(wrongCard, { challengePenalty: true }), wrongCard).room.activeRound!;
+    expect(round.tokens).toEqual({ player1: 1, player2: 2, player3: 2 });
+    expect(round.timelines['player1'].cards).toHaveLength(2);
+    expect(round.timelines['player2'].cards).toHaveLength(1);
+  });
+
+  it('penalty: a wrong challenge costs the challenger 1 token', () => {
+    const round = resolveFlip(challengedRoom(rightCard, { challengePenalty: true }), rightCard).room.activeRound!;
+    expect(round.tokens).toEqual({ player1: 2, player2: 1, player3: 2 });
+    expect(round.timelines['player1'].cards).toHaveLength(3);
+  });
+
+  it('penalty: several correct challenges still cost the placer only 1 token', () => {
+    const room = challengedRoom(wrongCard, { challengePenalty: true }, ['player2', 'player3']);
+    expect(resolveFlip(room, wrongCard).room.activeRound!.tokens['player1']).toBe(1);
+  });
+
+  it('penalty: a wrong card nobody challenged costs nothing', () => {
+    const room = challengedRoom(wrongCard, { challengePenalty: true }, []);
+    expect(resolveFlip(room, wrongCard).room.activeRound!.tokens['player1']).toBe(2);
+  });
+
+  it('penalty: tokens never drop below 0', () => {
+    const room = challengedRoom(wrongCard, { challengePenalty: true });
+    room.activeRound!.tokens = { player1: 0, player2: 2 };
+    expect(resolveFlip(room, wrongCard).room.activeRound!.tokens['player1']).toBe(0);
+  });
+
+  it('penalty: falls back to stealing when tokens are disabled', () => {
+    const room = challengedRoom(wrongCard, { challengePenalty: true, tokensEnabled: false });
+    const round = resolveFlip(room, wrongCard).room.activeRound!;
+    expect(round.timelines['player2'].cards).toHaveLength(2);
+    expect(round.tokens['player1']).toBe(2);
+  });
+
+  it('penalty: is taken from the team pool in team mode', () => {
+    let room = addPlayer(createRoom('p1', 'Alice', 'Test'), 'p2', 'Bob');
+    room = createTeam(createTeam(room, 'teamA', 'A', 'p1'), 'teamB', 'B', 'p2');
+    const deck = Array.from({ length: 20 }, (_, i) => makeCard(`t${i}`, 1970 + i));
+    const { room: started } = initRound(room, { ...defaultConfig, challengePenalty: true }, deck);
+    const round = started.activeRound!;
+    const challenged: Room = {
+      ...started,
+      activeRound: {
+        ...round,
+        timelines: { ...round.timelines, teamA: { ownerId: 'teamA', cards: timeline } },
+        currentTurn: {
+          activeId: 'teamA', phase: 'challenge', placedPosition: 1, challenges: [{ challengerId: 'p2' }],
+        },
+      },
+    };
+    expect(resolveFlip(challenged, wrongCard).room.activeRound!.tokens).toEqual({ teamA: 1, teamB: 2 });
+    expect(resolveFlip(challenged, rightCard).room.activeRound!.tokens).toEqual({ teamA: 2, teamB: 1 });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // advanceTurn
 // ---------------------------------------------------------------------------
 

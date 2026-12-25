@@ -621,6 +621,47 @@ test('host starts as spectator and a phone player survives a lost connection', a
 });
 
 // ---------------------------------------------------------------------------
+// The last card is revealed before the win screen
+// ---------------------------------------------------------------------------
+
+test('winning card is revealed before the win screen appears', async ({ page }) => {
+  await enterName(page, 'Winner');
+  await createRoom(page, 'Win Reveal');
+  // The starting card already reaches the target, so the first flip ends the round
+  await page.fill('[data-testid="cards-to-win-input"]', '1');
+  await startRound(page);
+
+  await page.click('[data-testid="timeline-gap-0"]');
+  await page.click('button:has-text("PLATZ BESTÄTIGEN")');
+  await expect(page.locator('[data-testid="flip-reveal"]')).toBeVisible({ timeout: 8_000 });
+  await expect(page.locator('.win-screen')).toBeVisible({ timeout: 8_000 });
+  await expect(page.locator('.win-history-row')).toHaveCount(1);
+});
+
+// ---------------------------------------------------------------------------
+// Token penalty for a correct challenge
+// ---------------------------------------------------------------------------
+
+test('challenge penalty can be chosen only when it can apply', async ({ page }) => {
+  await enterName(page, 'PenaltyHost');
+  await createRoom(page, 'Penalty Option');
+  const toggle = page.locator('[data-testid="challenge-penalty-toggle"]');
+
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await expect(page.locator('[data-testid="challenge-penalty-hint"]')).toBeVisible();
+
+  await page.uncheck('[data-testid="tokens-enabled-toggle"]');
+  await expect(toggle).toBeDisabled();
+  await expect(toggle).not.toBeChecked();
+  await page.check('[data-testid="tokens-enabled-toggle"]');
+  await page.click('[data-testid="mode-option-cooperative"]');
+  await expect(toggle).toBeDisabled();
+  await page.click('[data-testid="mode-option-original"]');
+  await expect(toggle).toBeChecked();
+});
+
+// ---------------------------------------------------------------------------
 // Any number of cards to win
 // ---------------------------------------------------------------------------
 

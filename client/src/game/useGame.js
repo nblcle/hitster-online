@@ -298,9 +298,9 @@ export function useGame() {
         const roomCode = code.trim().toUpperCase();
         ensureConnected(() => socket.emit('room:join', { roomCode }));
     }, [ensureConnected]);
-    const startRound = useCallback((mode, playlistLabel, cardsToWin, tokensEnabled, ownerSpectates) => {
+    const startRound = useCallback((mode, playlistLabel, cardsToWin, tokensEnabled, ownerSpectates, challengePenalty) => {
         setSocketError(null);
-        socket.emit('round:start', { mode, playlistLabel, cardsToWin, tokensEnabled, ownerSpectates });
+        socket.emit('round:start', { mode, playlistLabel, cardsToWin, tokensEnabled, ownerSpectates, challengePenalty });
     }, []);
     const placeCard = useCallback((position) => {
         socket.emit('turn:place', { position });

@@ -7,6 +7,7 @@ import type {
   RoundConfig,
   RoundSummary,
   CardHidden,
+  ChallengeOutcome,
 } from '../../../shared/types';
 
 // ---------------------------------------------------------------------------
@@ -383,6 +384,12 @@ export function applyPlacement(
   };
 }
 
+/** What a challenge leads to once the card is flipped. The penalty needs tokens to take away. */
+export function challengeOutcome(config: RoundConfig, placementCorrect: boolean): ChallengeOutcome {
+  if (placementCorrect) return 'lost_token';
+  return config.challengePenalty && config.tokensEnabled ? 'placer_lost_token' : 'stole_card';
+}
+
 /**
  * Resolve the flip: move card to timeline (or discard), update tokens, advance turn phase.
  * Returns updated room, whether placement was correct, and winnerId if someone won.
@@ -435,12 +442,18 @@ export function resolveFlip(
     }
   } else {
     // Handle challenges — no challenges in cooperative
-    for (const challenge of (currentTurn.challenges ?? [])) {
+    const challenges = currentTurn.challenges ?? [];
+    const outcome = challengeOutcome(config, correct);
+    if (outcome === 'placer_lost_token' && challenges.length > 0) {
+      // One wrong card costs one token, no matter how many players challenged it
+      updatedTokens[entityId] = Math.max(0, (updatedTokens[entityId] ?? 0) - 1);
+    }
+    for (const challenge of challenges) {
       // In team mode, challengerId is the player's teamId; in solo mode it's the playerId
       const challengerEntityId = room.useTeams
         ? (Object.entries(room.teams).find(([, t]) => t.playerIds.includes(challenge.challengerId))?.[0] ?? challenge.challengerId)
         : challenge.challengerId;
-      if (!correct) {
+      if (outcome === 'stole_card') {
         // Opponent was wrong → challenger steals the card
         const challengerTimeline = updatedTimelines[challengerEntityId];
         if (challengerTimeline) {
@@ -451,7 +464,7 @@ export function resolveFlip(
             ),
           };
         }
-      } else {
+      } else if (outcome === 'lost_token') {
         // Opponent was right → challenger loses a token
         const cTokens = updatedTokens[challengerEntityId] ?? 0;
         updatedTokens[challengerEntityId] = Math.max(0, cTokens - 1);

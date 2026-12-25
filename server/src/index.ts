@@ -455,7 +455,7 @@ function resolveAndAdvance(roomCode: string): void {
   const challenges = roomWithChallenges.activeRound?.currentTurn?.challenges ?? [];
   const challengeResults = challenges.map((c) => ({
     challengerId: c.challengerId,
-    outcome: (correct ? 'lost_token' : 'stole_card') as 'stole_card' | 'lost_token',
+    outcome: engine.challengeOutcome(roomWithChallenges.activeRound.config, correct),
   }));
 
   const flippedWithLog = gameLog.logFlipResolution(
@@ -483,25 +483,29 @@ function resolveAndAdvance(roomCode: string): void {
     challengeResults,
   });
 
-  if (winnerId || flippedWithLog.status === 'round_ended') {
-    const summary = engine.buildRoundSummary(flippedWithLog, winnerId ?? null);
-    const finalRoom = {
-      ...flippedWithLog,
-      status: 'round_ended' as const,
-      roundHistory: [...flippedWithLog.roundHistory, summary],
-    };
-    store.set(finalRoom);
-    io.to(roomCode).emit('room:updated', finalRoom);
-    io.to(roomCode).emit('round:ended', { winnerId: winnerId ?? null, summary });
-    return;
-  }
+  const roundOver = winnerId !== undefined || flippedWithLog.status === 'round_ended';
 
-  store.set(flippedWithLog);
+  // The round stays active during the reveal, so everyone sees the last card before the win screen
+  store.set({ ...flippedWithLog, status: 'round_active' });
   clearFlipAdvanceTimer(roomCode);
   const timer = setTimeout(() => {
     flipAdvanceTimers.delete(roomCode);
     const current = store.get(roomCode);
     if (!current?.activeRound || current.status !== 'round_active') return;
+
+    if (roundOver) {
+      const summary = engine.buildRoundSummary(current, winnerId ?? null);
+      const finalRoom: Room = {
+        ...current,
+        status: 'round_ended',
+        roundHistory: [...current.roundHistory, summary],
+      };
+      store.set(finalRoom);
+      io.to(roomCode).emit('room:updated', finalRoom);
+      io.to(roomCode).emit('round:ended', { winnerId: winnerId ?? null, summary });
+      return;
+    }
+
     const advancedRoom = engine.advanceTurn(current);
     store.set(advancedRoom);
     io.to(roomCode).emit('room:updated', advancedRoom);
@@ -606,6 +610,7 @@ io.on('connection', (socket) => {
         cardsToWin,
         tokensEnabled: data.tokensEnabled ?? true,
         ownerSpectates: data.ownerSpectates === true,
+        challengePenalty: data.challengePenalty === true,
       };
 
       // Roughly every second card is placed wrong and discarded

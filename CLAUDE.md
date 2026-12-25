@@ -152,9 +152,9 @@ Each client uses `setTimeout` to start `<audio>.play()` at exactly `playAt`. Do 
 | Correct | Card stays on timeline |
 | Incorrect | Card discarded |
 | Same year | Placing before or after a card with the same year counts as correct |
-| Challenge | Non-placing participants (not spectators) can challenge during 3s window after placement. Wrong placement → challenger steals card. Correct → challenger loses a token. |
+| Challenge | Non-placing participants (not spectators) can challenge during 3s window after placement. Wrong placement → challenger steals card. Correct → challenger loses a token. With `challengePenalty`, a wrong placement costs the placer a token instead and nobody steals the card. |
 | Unrevealed song | Only active player sees blurred album art; others hear audio without title/artist/year until flip. |
-| Flip reveal | Result shown ~2s (`FLIP_REVEAL_DISPLAY_MS`); server delays next turn accordingly. |
+| Flip reveal | Result shown ~4s (`FLIP_REVEAL_DISPLAY_MS`); server delays the next turn or the win screen accordingly. |
 | Spectator | Joining mid-round: watch only; plays next round; cannot challenge. The owner can also start a round as spectator (`ownerSpectates`). |
 | Game log | Server-maintained `activeRound.gameLog`; client renders; survives late join. |
 | Leave room | Header **Leave** in lobby and during rounds (reloads to entry page). |

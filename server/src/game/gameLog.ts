@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import type { Card, GameLogEntry, Room } from '../../../shared/types';
+import type { Card, ChallengeResult, GameLogEntry, Room } from '../../../shared/types';
 
 /** Keep in sync with shared/constants.ts (not imported — Jest loads shared as ESM). */
 const CHALLENGE_WINDOW_MS = 3_000;
@@ -60,7 +60,7 @@ export function logFlipResolution(
   activeParticipantId: string,
   card: Card,
   correct: boolean,
-  challengeResults: Array<{ challengerId: string; outcome: 'stole_card' | 'lost_token' }>,
+  challengeResults: ChallengeResult[],
 ): Room {
   const placer = participantDisplayName(room, activeParticipantId);
   const placementResult = correct
@@ -76,6 +76,13 @@ export function logFlipResolution(
         challenger,
         'hat angezweifelt',
         `${placer} lag falsch – ${challenger} klaut die Karte`,
+      );
+    } else if (cr.outcome === 'placer_lost_token') {
+      updated = logAction(
+        updated,
+        challenger,
+        'hat angezweifelt',
+        `${placer} lag falsch und verliert 1 Token`,
       );
     } else {
       updated = logAction(

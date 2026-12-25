@@ -75,7 +75,7 @@ pendingChallenges — challenges collected during challenge window
 previewedCards    — cards last shown in the owner's track preview
 correctedYears    — release years from an uploaded CSV (trackId → year), applied to every deck the room loads
 challengeTimers   — setTimeout handle for each challenge window
-flipAdvanceTimers — delay `advanceTurn` until flip reveal UI completes (`FLIP_REVEAL_DISPLAY_MS`)
+flipAdvanceTimers — delay `advanceTurn` or the round end until flip reveal UI completes (`FLIP_REVEAL_DISPLAY_MS`)
 pendingDeletes    — delete room after EMPTY_ROOM_TTL when every player is offline (any room status)
 disconnectTimers  — per-player auto-skip timers
 ```
@@ -122,8 +122,9 @@ Presentational components. Receive state and callbacks as props. No game logic.
    ├─ engine.resolveFlip()  →  { room, correct, winnerId }
    ├─ gameLog.logFlipResolution()
    ├─ io.emit('turn:flipped', { card, correct, timelines, tokensUpdated, ... })
-   ├─ if winnerId → io.emit('round:ended', ...) and stop
-   └─ else → after FLIP_REVEAL_DISPLAY_MS → engine.advanceTurn() → startTurn()
+   └─ after FLIP_REVEAL_DISPLAY_MS (room stays round_active):
+      ├─ round over → io.emit('round:ended', ...) and stop
+      └─ else → engine.advanceTurn() → startTurn()
 
 Mid-round join / reconnect: emitTurnSnapshot() sends a private turn:started to catch up UI.
 ```

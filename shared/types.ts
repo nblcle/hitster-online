@@ -55,6 +55,8 @@ export interface RoundConfig {
   cardsToWin: number;         // default 6, limited only by the deck
   tokensEnabled: boolean;     // false disables all token mechanics
   ownerSpectates?: boolean;   // owner only watches (shared screen); everyone else plays
+  /** A correct challenge costs the placer 1 token and the card is discarded instead of stolen. */
+  challengePenalty?: boolean;
 }
 
 export interface RoundSummary {
@@ -113,6 +115,14 @@ export interface ActiveRound {
 
 export interface Challenge {
   challengerId: string;
+}
+
+/** 'lost_token': the challenger pays. 'placer_lost_token': the placer pays (challengePenalty). */
+export type ChallengeOutcome = 'stole_card' | 'lost_token' | 'placer_lost_token';
+
+export interface ChallengeResult {
+  challengerId: string;
+  outcome: ChallengeOutcome;
 }
 
 export interface CurrentTurn {
@@ -202,7 +212,7 @@ export interface ServerToClientEvents {
     updatedTimeline: Timeline;
     timelines: Record<string, Timeline>;
     tokensUpdated: Record<string, number>;
-    challengeResults: Array<{ challengerId: string; outcome: 'stole_card' | 'lost_token' }>;
+    challengeResults: ChallengeResult[];
   }) => void;
 
   /** Broadcast when a player correctly names the song (+1 token) */
@@ -235,7 +245,7 @@ export interface ClientToServerEvents {
   'room:join': (data: { roomCode: string }) => void;
 
   /** Owner starts the round */
-  'round:start': (data: { playlistLabel?: string; mode: GameMode; cardsToWin?: number; tokensEnabled?: boolean; ownerSpectates?: boolean }) => void;
+  'round:start': (data: { playlistLabel?: string; mode: GameMode; cardsToWin?: number; tokensEnabled?: boolean; ownerSpectates?: boolean; challengePenalty?: boolean }) => void;
 
   /** Active player places their card at position (0 = before all, n = after all) */
   'turn:place': (data: { position: number }) => void;

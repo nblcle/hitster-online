@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { socket } from '../socket/client';
-import type { Room, Card, CardHidden, GameMode, YearImportResult } from '../../../shared/types';
+import type { Room, Card, CardHidden, ChallengeResult, GameMode, YearImportResult } from '../../../shared/types';
 
 export interface GameState {
   room: Room | null;
@@ -18,7 +18,7 @@ export interface GameState {
     correct: boolean;
     activePlayerId: string;
     placedPosition: number;
-    challengeResults: Array<{ challengerId: string; outcome: 'stole_card' | 'lost_token' }>;
+    challengeResults: ChallengeResult[];
   } | null;
   roundEnded: { winnerId: string | null } | null;
   myTokens: number;
@@ -31,7 +31,7 @@ export interface GameState {
   connectAndJoinRoom: (displayName: string, roomCode: string) => void;
   createRoom: (topic: string) => void;
   joinRoom: (code: string) => void;
-  startRound: (mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean, ownerSpectates?: boolean) => void;
+  startRound: (mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean, ownerSpectates?: boolean, challengePenalty?: boolean) => void;
   placeCard: (position: number) => void;
   challengeCard: () => void;
   skipCard: () => void;
@@ -379,9 +379,9 @@ export function useGame(): GameState {
     ensureConnected(() => socket.emit('room:join', { roomCode }));
   }, [ensureConnected]);
 
-  const startRound = useCallback((mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean, ownerSpectates?: boolean) => {
+  const startRound = useCallback((mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean, ownerSpectates?: boolean, challengePenalty?: boolean) => {
     setSocketError(null);
-    socket.emit('round:start', { mode, playlistLabel, cardsToWin, tokensEnabled, ownerSpectates });
+    socket.emit('round:start', { mode, playlistLabel, cardsToWin, tokensEnabled, ownerSpectates, challengePenalty });
   }, []);
 
   const placeCard = useCallback((position: number) => {

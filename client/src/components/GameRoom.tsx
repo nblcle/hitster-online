@@ -5,7 +5,7 @@ import {
   CHALLENGE_WINDOW_MS,
   FLIP_REVEAL_DISPLAY_MS,
 } from '../../../shared/constants';
-import type { Room, Card, CardHidden, GameMode, Player, Team, YearImportResult } from '../../../shared/types';
+import type { Room, Card, CardHidden, ChallengeResult, GameMode, Player, Team, YearImportResult } from '../../../shared/types';
 import InviteModal from './InviteModal';
 import TrackPreviewModal from './TrackPreviewModal';
 import { PlaylistAutocomplete } from './PlaylistAutocomplete';
@@ -544,7 +544,7 @@ function cardCountLabel(count: number): string {
 interface LobbyScreenProps {
   room: Room;
   sessionId: string;
-  onStartRound: (mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean, ownerSpectates?: boolean) => void;
+  onStartRound: (mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean, ownerSpectates?: boolean, challengePenalty?: boolean) => void;
   onCreateTeam: (name: string) => void;
   onJoinTeam: (teamId: string) => void;
   onLeaveTeam: () => void;
@@ -571,6 +571,9 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
   const cardsToWinValid = Number.isSafeInteger(cardsToWin) && cardsToWin >= CARDS_TO_WIN_MIN;
   const [tokensEnabled, setTokensEnabled] = useState(true);
   const [ownerSpectates, setOwnerSpectates] = useState(room.activeRound?.config.ownerSpectates ?? false);
+  const [challengePenalty, setChallengePenalty] = useState(room.activeRound?.config.challengePenalty ?? false);
+  // Nothing to take away without tokens, and nobody can challenge in cooperative mode
+  const challengePenaltyAvailable = tokensEnabled && mode !== 'cooperative';
   const [starting, setStarting] = useState(false);
   const [newTeamName, setNewTeamName] = useState('');
 
@@ -584,7 +587,14 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
 
   function handleStart() {
     setStarting(true);
-    onStartRound(mode, playlistLabel.trim() || undefined, cardsToWin, tokensEnabled, ownerSpectates);
+    onStartRound(
+      mode,
+      playlistLabel.trim() || undefined,
+      cardsToWin,
+      tokensEnabled,
+      ownerSpectates,
+      challengePenalty && challengePenaltyAvailable,
+    );
   }
 
   function handleCreateTeam() {
@@ -699,6 +709,26 @@ function LobbyScreen({ room, sessionId, onStartRound, onCreateTeam, onJoinTeam, 
                 data-testid="tokens-enabled-toggle"
               />
             </div>
+
+            <div className="lobby-config-row">
+              <label className="lobby-config-label" htmlFor="challenge-penalty">
+                Bei richtigem Anzweifeln wird ein Token abgezogen
+              </label>
+              <input
+                id="challenge-penalty"
+                type="checkbox"
+                checked={challengePenalty && challengePenaltyAvailable}
+                disabled={!challengePenaltyAvailable}
+                onChange={e => setChallengePenalty(e.target.checked)}
+                data-testid="challenge-penalty-toggle"
+              />
+            </div>
+            {challengePenalty && challengePenaltyAvailable && (
+              <div className="lobby-config-hint" data-testid="challenge-penalty-hint" style={{ marginBottom: 10 }}>
+                Liegt die Karte falsch, verliert 1 Token, wer sie gelegt hat. Die Karte wird abgelegt statt geklaut.
+                Liegt sie richtig, verliert 1 Token, wer angezweifelt hat.
+              </div>
+            )}
 
             <div className="lobby-config-row">
               <label className="lobby-config-label" htmlFor="owner-spectates">
@@ -850,13 +880,13 @@ export interface GameRoomProps {
     correct: boolean;
     activePlayerId: string;
     placedPosition: number;
-    challengeResults: Array<{ challengerId: string; outcome: 'stole_card' | 'lost_token' }>;
+    challengeResults: ChallengeResult[];
   } | null;
   roundEnded: { winnerId: string | null } | null;
   myTokens: number;
   sessionId: string;
   socketError?: string | null;
-  onStartRound: (mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean, ownerSpectates?: boolean) => void;
+  onStartRound: (mode: GameMode, playlistLabel?: string, cardsToWin?: number, tokensEnabled?: boolean, ownerSpectates?: boolean, challengePenalty?: boolean) => void;
   onPlaceCard: (position: number) => void;
   onChallengeCard: () => void;
   onSkipCard: () => void;
